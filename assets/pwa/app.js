@@ -580,7 +580,8 @@ function renderDocuments() {
     wrap.innerHTML = h;
 }
 
-function spCalOuvrirDoc(type, btn) {
+// Exposée sur window : le script est dans une fonction anonyme, un onclick ne la verrait pas sinon (29/11/2026).
+window.spCalOuvrirDoc = function(type, btn) {
     // Fenêtre ouverte tout de suite (au clic) pour ne pas être bloquée, puis dirigée vers le lien.
     var w = window.open('', '_blank');
     btn.disabled = true;
@@ -594,7 +595,7 @@ function spCalOuvrirDoc(type, btn) {
         if (w) w.close();
         alert('Connexion impossible, r\u00e9essayez.');
     });
-}
+};
 
 function renderCarteInstallHint() {
     // Hint installation
