@@ -383,6 +383,7 @@ class SP_Admin_Adhesions {
 			'Attestation de responsabilité civile'    => $row->doc_attestation_rc     ?? '',
 			'Décharge sur l\'honneur'                 => $row->doc_decharge_honneur   ?? '',
 			'Bon CAF'                                 => $row->doc_bon_caf            ?? '',
+			'Passeport FFTDA'                         => $row->doc_passeport_fftda    ?? '',
 		];
 		echo "<div class='sp-adh-section'><h3>📎 Documents</h3><table class='form-table'>";
 		foreach ( $docs as $label => $url ) {
@@ -708,6 +709,7 @@ class SP_Admin_Adhesions {
 			'attestation_rc'     => $row->doc_attestation_rc     ?? '',
 			'decharge_honneur'   => $row->doc_decharge_honneur   ?? '',
 			'bon_caf'            => $row->doc_bon_caf            ?? '',
+			'passeport_fftda'    => $row->doc_passeport_fftda    ?? '',
 		];
 
 		// L'essentiel de la structure "1 à 2 représentants" est conservé intégralement en JSON
@@ -854,6 +856,8 @@ class SP_Admin_Adhesions {
 			'attestation_rc'     => $row->doc_attestation_rc     ?? '',
 			'decharge_honneur'   => $row->doc_decharge_honneur   ?? '',
 			'bon_caf'            => $row->doc_bon_caf            ?? '',
+			// Passeport facultatif : sans nouveau dépôt, celui de la fiche est gardé (29/11/2026).
+			'passeport_fftda'    => ( $row->doc_passeport_fftda ?? '' ) ?: ( ( json_decode( (string) ( $existing->extra_data ?? '' ), true )['documents']['passeport_fftda'] ?? '' ) ),
 		];
 
 		// On fusionne avec l'extra_data existant pour ne jamais écraser un historique sans rapport

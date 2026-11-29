@@ -37,6 +37,12 @@ trait SpCalPro_Admin_Pwa {
             'callback'            => array( $this, 'rest_pwa_eleve_me' ),
             'permission_callback' => '__return_true',
         ) );
+        // Certificat médical / passeport FFTDA de l'adhérent connecté : lien temporaire (29/11/2026).
+        register_rest_route( 'spcal/v1', '/eleve/document', array(
+            'methods'             => 'GET',
+            'callback'            => array( $this, 'rest_pwa_eleve_document' ),
+            'permission_callback' => '__return_true',
+        ) );
         register_rest_route( 'spcal/v1', '/calendrier', array(
             'methods'             => 'GET',
             'callback'            => array( $this, 'rest_pwa_calendrier' ),
@@ -244,6 +250,41 @@ trait SpCalPro_Admin_Pwa {
         return $t;
     }
 
+    /** Documents de la fiche consultables dans l'application : présence, date et validité du certificat. */
+    private function pwa_documents_eleve( $el ): array {
+        $extra = json_decode( (string) ( $el->extra_data ?? '' ), true );
+        $docs  = is_array( $extra['documents'] ?? null ) ? $extra['documents'] : array();
+        $dispo = static function ( $u ) {
+            return is_string( $u ) && $u !== '' && class_exists( 'SP_Cal_Docs_Adhesion' ) && SP_Cal_Docs_Adhesion::chemin_adherent( $u ) !== '';
+        };
+        $date = (string) ( $extra['date_certificat_medical'] ?? '' );
+        $ts   = ( $date !== '' && $date !== '0000-00-00' ) ? strtotime( $date ) : 0;
+        $mois = max( 1, intval( get_option( 'sp_cal_certif_medical_mois', 12 ) ) );
+        return array(
+            'certificat' => array( 'dispo' => $dispo( $docs['certificat_medical'] ?? '' ), 'date' => $ts ? date_i18n( 'd/m/Y', $ts ) : '', 'perime' => $ts && $ts < strtotime( "-{$mois} months" ) ),
+            'passeport'  => array( 'dispo' => $dispo( $docs['passeport_fftda'] ?? '' ) ),
+        );
+    }
+
+    /** GET /eleve/document?type=certificat|passeport — lien de 5 minutes vers le document de l'adhérent connecté. */
+    public function rest_pwa_eleve_document( WP_REST_Request $req ) {
+        $eid = $this->pwa_require_auth( $req );
+        if ( is_wp_error( $eid ) ) return $eid;
+        $cle = array( 'certificat' => 'certificat_medical', 'passeport' => 'passeport_fftda' )[ sanitize_key( (string) $req->get_param( 'type' ) ) ] ?? '';
+        if ( $cle === '' ) return new WP_Error( 'spcal_type', 'Document inconnu.', array( 'status' => 400 ) );
+        global $wpdb;
+        $el = $wpdb->get_row( $wpdb->prepare( "SELECT id, extra_data FROM {$this->db->table_eleves()} WHERE id = %d AND actif = 1 LIMIT 1", $eid ) );
+        if ( ! $el ) return new WP_Error( 'spcal_not_found', 'Profil introuvable.', array( 'status' => 404 ) );
+        $extra = json_decode( (string) $el->extra_data, true );
+        $rel   = SP_Cal_Docs_Adhesion::chemin_adherent( (string) ( $extra['documents'][ $cle ] ?? '' ) );
+        if ( $rel === '' || strpos( $rel, intval( $el->id ) . '-' ) !== 0 ) {
+            return new WP_Error( 'spcal_no_doc', "Ce document n'est pas disponible dans l'application : demandez au bureau du club.", array( 'status' => 404 ) );
+        }
+        $r = rest_ensure_response( array( 'url' => SP_Cal_Docs_Adhesion::url_temporaire( $rel ) ) );
+        $r->header( 'Cache-Control', 'no-store' );
+        return $r;
+    }
+
     public function rest_pwa_eleve_me( WP_REST_Request $req ) {
         $eid = $this->pwa_require_auth( $req );
         if ( is_wp_error( $eid ) ) return $eid;
@@ -280,6 +321,7 @@ trait SpCalPro_Admin_Pwa {
             'date_naissance' => $el->date_naissance ?? '', 'annee_naissance' => $el->annee_naissance ?? '',
             'num_passeport' => $el->num_passeport ?? '', 'urgence_telephone' => $el->urgence_telephone ?? '',
             'nb_licences' => intval( $el->nb_licences ?? 0 ),
+            'documents'   => $this->pwa_documents_eleve( $el ),   // « Ma carte » : certificat, passeport (29/11/2026)
             'adhesion'   => array( 'statut' => $adhesion, 'jours' => $jours, 'fin' => $fin_saison ),
             'assiduite'  => array( 'present' => $nb_present, 'total' => $nb_total, 'taux' => $taux ),
             'grade_vise' => $grade_vise ?: '',
@@ -715,6 +757,8 @@ window.addEventListener('error', function(e) {
                 <p class="spcal-card-hint">Appuyez sur la carte pour retourner</p>
                 <!-- QR code seul en plein écran, pour le scan des présences — spCalQrPlein() (15/10/2026) -->
                 <button type="button" class="spcal-qr-plein-btn" onclick="spCalQrPlein()">🔍 Afficher le QR en grand</button>
+                <!-- Certificat médical / passeport FFTDA — renderDocuments() (29/11/2026) -->
+                <div id="spcal-docs-wrap"></div>
                 <div class="spcal-install-hint" id="spcal-install-hint" style="display:none">
                     <span class="spcal-ih-ico">📲</span>
                     <span id="spcal-install-text"></span>

@@ -45,7 +45,7 @@ class SP_Front_Adhesion {
 		'poids_kg', 'pointure', 'taille_tshirt', 'taille_pantalon', 'doc_certificat_medical',
 		'date_certificat_medical', 'qs_sport_confirme', 'doc_attestation_rc', 'doc_decharge_honneur',
 		'photo_url', 'autorisation_photo', 'autorisation_seul', 'droit_image', 'reglement_accepte',
-		'infos_sante', 'statut', 'refus_motif', 'ip_address', 'created_at', 'updated_at',
+		'infos_sante', 'doc_passeport_fftda', 'statut', 'refus_motif', 'ip_address', 'created_at', 'updated_at',
 	];
 
 	public static function get_instance(): self {
@@ -550,6 +550,15 @@ h1 { font-size: 14pt; color: #1e3a5f; text-align: center; margin-bottom: 24px; t
 			}
 			$doc_decharge_honneur = $up['url'];
 		}
+		// Passeport FFTDA : facultatif, seule une vraie erreur d'envoi est signalée (29/11/2026).
+		$doc_passeport_fftda = '';
+		if ( ! empty( $_FILES['doc_passeport_fftda']['name'] ) ) {
+			$up = $this->handle_upload( 'doc_passeport_fftda', 'passeports-fftda' );
+			if ( ! $up['ok'] ) {
+				return [ 'success' => false, 'errors' => [ $up['error'] ?: "Erreur lors de l'envoi du passeport FFTDA." ], 'data' => $_POST ];
+			}
+			$doc_passeport_fftda = $up['url'];
+		}
 		$doc_bon_caf = '';
 		if ( $caf_bon ) {
 			$up = $this->handle_upload( 'doc_bon_caf', 'bons-caf' );
@@ -592,6 +601,7 @@ h1 { font-size: 14pt; color: #1e3a5f; text-align: center; margin-bottom: 24px; t
 			'pass_sport_code'        => $pass_sport_code,
 			'caf_bon'                => $caf_bon,
 			'doc_bon_caf'            => $doc_bon_caf,
+			'doc_passeport_fftda'    => $doc_passeport_fftda,
 			'representants_legaux'   => wp_json_encode( $representants ),
 			'contact_urgence'        => wp_json_encode( $urgence ),
 			'renouvellement_eleve_id'=> $renouv_eleve ? $renouv_eleve->id : null,
@@ -993,6 +1003,14 @@ h1 { font-size: 14pt; color: #1e3a5f; text-align: center; margin-bottom: 24px; t
 							<input type="date" id="sp_date_certif" name="date_certificat_medical" value="<?= $v('date_certificat_medical') ?>" max="<?= esc_attr( date('Y-m-d') ) ?>">
 							<p class="sp-optional">Le certificat de non contre-indication au Taekwondo en compétition doit être renouvelé régulièrement (règlement FFTDA — actuellement <?= (int) get_option( 'sp_cal_certif_medical_mois', 12 ) ?> mois).</p>
 							<p id="sp_certif_perime" class="sp-adh-warning" style="display:none;">Ce certificat dépasse la durée de validité recommandée — il ne sera plus valide selon le règlement FFTDA. Vous pouvez tout de même envoyer votre demande, mais pensez à fournir un certificat plus récent dès que possible.</p>
+						</div>
+					</div>
+
+					<div class="sp-adh-row" id="sp_doc_passeport_row">
+						<div class="sp-adh-col sp-adh-col-full">
+							<label for="sp_doc_passeport">Passeport sportif FFTDA <span class="sp-optional">(facultatif)</span></label>
+							<input type="file" id="sp_doc_passeport" name="doc_passeport_fftda" accept=".pdf,.jpg,.jpeg,.png">
+							<p class="sp-optional">Scan ou photo de la page d'identité et des grades. Vous le retrouverez dans l'application du club, utile en cas d'oubli lors d'un stage ou d'une compétition. Formats acceptés : PDF, JPG, PNG — 5 Mo maximum.</p>
 						</div>
 					</div>
 
@@ -1604,6 +1622,7 @@ h1 { font-size: 14pt; color: #1e3a5f; text-align: center; margin-bottom: 24px; t
 			droit_image             TINYINT(1) UNSIGNED NOT NULL DEFAULT 0,
 			reglement_accepte       TINYINT(1) UNSIGNED NOT NULL DEFAULT 0,
 			infos_sante             TEXT,
+			doc_passeport_fftda     VARCHAR(255)  NOT NULL DEFAULT '',
 			statut                  ENUM('pending','valide','refuse') NOT NULL DEFAULT 'pending',
 			refus_motif             TEXT,
 			ip_address              VARCHAR(45)   NOT NULL DEFAULT '',

@@ -144,6 +144,7 @@ class SP_Cal_Members {
                     'attestation_rc'     => esc_url_raw( wp_unslash( $_POST['eleve_doc_attestation_rc']     ?? '' ) ),
                     'decharge_honneur'   => esc_url_raw( wp_unslash( $_POST['eleve_doc_decharge_honneur']   ?? '' ) ),
                     'bon_caf'            => esc_url_raw( wp_unslash( $_POST['eleve_doc_bon_caf']            ?? '' ) ),
+                    'passeport_fftda'    => esc_url_raw( wp_unslash( $_POST['eleve_doc_passeport_fftda']    ?? '' ) ),
                 ),
             ) );
 

@@ -459,6 +459,7 @@ function renderQcmDan(entraineur) {
 
 function renderCarte() {
     var el = gEleve;
+    renderDocuments();
     var carte = el.carte || {};
     // Texte du QR code, repris par l'affichage plein écran (spCalQrPlein).
     gQrTexte = carte.qr_url || location.href;
@@ -563,6 +564,36 @@ function renderCarte() {
         '</div>';
 
     renderCarteInstallHint();
+}
+
+/* Certificat médical et passeport FFTDA de l'adhérent (29/11/2026) : boutons sous la carte ; le
+   document s'ouvre par un lien valable 5 minutes demandé au moment du clic (/eleve/document). */
+function renderDocuments() {
+    var wrap = document.getElementById('spcal-docs-wrap');
+    if (!wrap) return;
+    var d = (gEleve && gEleve.documents) || {}, c = d.certificat || {}, p = d.passeport || {}, h = '';
+    if (c.dispo) {
+        h += '<button type="button" class="spcal-qr-plein-btn" onclick="spCalOuvrirDoc(\'certificat\', this)">\ud83d\udcc4 Mon certificat m\u00e9dical' + (c.date ? ' <span style="font-weight:400;">du ' + esc(c.date) + '</span>' : '') + '</button>';
+        if (c.perime) h += '<p style="color:#b91c1c;font-size:13px;margin:-4px 16px 10px;text-align:center;">\u26a0\ufe0f Ce certificat d\u00e9passe la dur\u00e9e de validit\u00e9 : pensez \u00e0 en fournir un nouveau au club.</p>';
+    }
+    if (p.dispo) h += '<button type="button" class="spcal-qr-plein-btn" onclick="spCalOuvrirDoc(\'passeport\', this)">\ud83d\udcd8 Mon passeport FFTDA</button>';
+    wrap.innerHTML = h;
+}
+
+function spCalOuvrirDoc(type, btn) {
+    // Fenêtre ouverte tout de suite (au clic) pour ne pas être bloquée, puis dirigée vers le lien.
+    var w = window.open('', '_blank');
+    btn.disabled = true;
+    apiFetch('/eleve/document?type=' + encodeURIComponent(type)).then(function(r){
+        btn.disabled = false;
+        if (r && r.url) { if (w) w.location.href = r.url; else location.href = r.url; return; }
+        if (w) w.close();
+        alert((r && r.message) || 'Document indisponible.');
+    }).catch(function(){
+        btn.disabled = false;
+        if (w) w.close();
+        alert('Connexion impossible, r\u00e9essayez.');
+    });
 }
 
 function renderCarteInstallHint() {

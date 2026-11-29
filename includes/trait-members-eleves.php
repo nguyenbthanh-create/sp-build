@@ -1086,6 +1086,8 @@ trait SP_Cal_Members_Eleves {
                     $doc_field( "Attestation de responsabilité civile", 'eleve_doc_attestation_rc',     'eleve_doc_attestation_rc',     $extra_documents['attestation_rc']     ?? '' );
                     $doc_field( "Décharge sur l'honneur",              'eleve_doc_decharge_honneur',   'eleve_doc_decharge_honneur',   $extra_documents['decharge_honneur']   ?? '' );
                     $doc_field( 'Bon CAF',                             'eleve_doc_bon_caf',            'eleve_doc_bon_caf',            $extra_documents['bon_caf']            ?? '' );
+                    // Facultatif : scan ou photo de la page d'identité et des grades, visible par l'adhérent dans l'application (29/11/2026).
+                    $doc_field( 'Passeport FFTDA (facultatif)',          'eleve_doc_passeport_fftda',    'eleve_doc_passeport_fftda',    $extra_documents['passeport_fftda']    ?? '' );
                     ?>
                     <script>
                     (function($){

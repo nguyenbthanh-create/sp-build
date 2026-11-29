@@ -47,6 +47,7 @@ class SP_Cal_Docs_Adhesion {
 		'attestation_rc'     => 'attestation-rc',
 		'decharge_honneur'   => 'decharge',
 		'bon_caf'            => 'bon-caf',
+		'passeport_fftda'    => 'passeport-fftda',   // facultatif (29/11/2026)
 	];
 	/** Sous-dossier du formulaire (class-front-adhesion.php) → clé ci-dessus. */
 	const SOUS_DOSSIERS = [
@@ -55,6 +56,7 @@ class SP_Cal_Docs_Adhesion {
 		'attestations-rc'      => 'attestation_rc',
 		'decharges'            => 'decharge_honneur',
 		'bons-caf'             => 'bon_caf',
+		'passeports-fftda'     => 'passeport_fftda',
 	];
 	/** Colonnes de sp_adhesions_pending → clé. */
 	const COLONNES_DEMANDE = [
@@ -63,6 +65,7 @@ class SP_Cal_Docs_Adhesion {
 		'doc_attestation_rc'     => 'attestation_rc',
 		'doc_decharge_honneur'   => 'decharge_honneur',
 		'doc_bon_caf'            => 'bon_caf',
+		'doc_passeport_fftda'    => 'passeport_fftda',
 	];
 	const MIMES = [ 'pdf' => 'application/pdf', 'jpg|jpeg|jpe' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif' ];
 
@@ -100,13 +103,45 @@ class SP_Cal_Docs_Adhesion {
 		return add_query_arg( [ 'sp_photo' => rawurlencode( $rel ), 's' => self::signature( $rel ) ], home_url( '/' ) );
 	}
 
-	private static function signature( string $rel ): string {
+	private static function cle(): string {
 		$cle = (string) get_option( self::OPTION_CLE, '' );
 		if ( $cle === '' ) {
 			$cle = bin2hex( random_bytes( 32 ) );
 			update_option( self::OPTION_CLE, $cle, false );
 		}
-		return substr( hash_hmac( 'sha256', $rel, $cle ), 0, 24 );
+		return $cle;
+	}
+
+	private static function signature( string $rel ): string {
+		return substr( hash_hmac( 'sha256', $rel, self::cle() ), 0, 24 );
+	}
+
+	/**
+	 * Lien temporaire (5 minutes par défaut) vers un document du dossier d'un adhérent, pour
+	 * l'application : certificat médical, passeport FFTDA (29/11/2026). Ouvert sans compte, mais
+	 * signé et daté : un lien recopié ne sert plus une fois expiré. Délivré seulement à
+	 * l'adhérent connecté à l'application (route spcal/v1/eleve/document).
+	 */
+	public static function url_temporaire( string $rel, int $duree = 300 ): string {
+		$e = time() + max( 30, min( 900, $duree ) );
+		return add_query_arg( [ 'sp_doc' => rawurlencode( $rel ), 'e' => $e, 's' => self::signature_temporaire( $rel, $e ) ], home_url( '/' ) );
+	}
+
+	private static function signature_temporaire( string $rel, int $e ): string {
+		return substr( hash_hmac( 'sha256', 'doc|' . $rel . '|' . $e, self::cle() ), 0, 32 );
+	}
+
+	/** ?sp_doc=…&e=…&s=… — document d'un adhérent par lien temporaire, jamais mis en cache. */
+	public static function servir_temporaire(): void {
+		if ( ! isset( $_GET['sp_doc'], $_GET['e'], $_GET['s'] ) ) return;
+		$rel = sanitize_text_field( wp_unslash( $_GET['sp_doc'] ) );
+		$e   = absint( $_GET['e'] );
+		$sig = sanitize_text_field( wp_unslash( $_GET['s'] ) );
+		if ( ! self::rel_valide( $rel ) || ! preg_match( '#^\d+-#', $rel ) || ! hash_equals( self::signature_temporaire( $rel, $e ), $sig ) ) {
+			status_header( 404 ); exit;
+		}
+		if ( $e < time() ) wp_die( 'Ce lien a expiré : rouvrez le document depuis l\'application.', 'Lien expiré', [ 'response' => 410 ] );
+		self::envoyer( self::base(), $rel, false );
 	}
 
 	/**
@@ -583,4 +618,5 @@ class SP_Cal_Docs_Adhesion {
 add_action( 'admin_post_' . SP_Cal_Docs_Adhesion::ACTION, [ 'SP_Cal_Docs_Adhesion', 'servir' ] );
 add_action( 'admin_init', [ 'SP_Cal_Docs_Adhesion', 'verifier' ] );
 add_action( 'init', [ 'SP_Cal_Docs_Adhesion', 'servir_photo' ], 1 );
+add_action( 'init', [ 'SP_Cal_Docs_Adhesion', 'servir_temporaire' ], 1 );   // documents dans l'application (29/11/2026)
 add_action( 'wp_ajax_' . SP_Cal_Docs_Adhesion::ACTION_DEPOT, [ 'SP_Cal_Docs_Adhesion', 'ajax_depot' ] );
