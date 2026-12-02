@@ -737,9 +737,10 @@ function renderGradeRappel() {
     if (!wrap) return;
     var pc = gEleve && gEleve.parcours;
     if (!pc || !pc.prevu) { wrap.innerHTML = ''; return; }
+    var prog = pc.prochain && pc.prochain.programme && pc.prochain.programme.length; // Baby : pas de programme
     wrap.innerHTML = '<button class="spcal-fiche-link spcal-pg-rappel" onclick="spCalNav(\'carte\', document.getElementById(\'spcal-nav-carte\'))">'
         + '<span class="spcal-fl-ico">🥋</span><span><strong>Passage de grade</strong><small>' + esc(pc.prevu.date_fr)
-        + (pc.prevu.grade_vise ? ' · objectif ' + esc(pc.prevu.grade_vise) : '') + ' — voir le programme</small></span><span class="spcal-fl-go">›</span></button>';
+        + (pc.prevu.grade_vise ? ' · objectif ' + esc(pc.prevu.grade_vise) : '') + (prog ? ' — voir le programme' : '') + '</small></span><span class="spcal-fl-go">›</span></button>';
 }
 
 /* ── Événements & Inscriptions ───────────────────────────────── */

@@ -511,7 +511,8 @@ class SP_Cal_Passages {
 	/**
 	 * Données de la carte « Mon prochain grade » (route /eleve/me de l'application) :
 	 *   prochain : grade suivant dans le Parcours, son programme et sa vidéo (dan = true si le
-	 *              suivant est un Dan : examen hors club, pas de programme affiché) ;
+	 *              suivant est un Dan : examen hors club, pas de programme affiché ; ni programme
+	 *              ni vidéo pour les Baby, qui ne sont pas notés sur leur cahier) ;
 	 *   prevu    : passage à venir où l'élève est déjà candidat ;
 	 *   retour   : dernier passage validé (moins de JOURS_RETOUR jours) — décision, chaque
 	 *              critère, points à revoir, remarques des juges (sans leur nom).
@@ -526,7 +527,9 @@ class SP_Cal_Passages {
 		$out = [ 'prochain' => null, 'prevu' => null, 'retour' => null ];
 
 		// ── Prochain grade
-		$ch = $this->chaine( self::cat_parcours( (string) $el->categorie_age ) );
+		$cat  = self::cat_parcours( (string) $el->categorie_age );
+		$baby = $cat === 'Baby';
+		$ch   = $this->chaine( $cat );
 		if ( $ch ) {
 			$i = trim( (string) $el->grade ) === '' ? 0 : self::position( $ch, (string) $el->grade );
 			if ( $i >= 0 && isset( $ch[ $i + 1 ] ) ) {
@@ -538,8 +541,8 @@ class SP_Cal_Passages {
 					$out['prochain'] = [
 						'grade'      => $g['grade'],
 						'dan'        => false,
-						'programme'  => array_map( static fn( $p ) => [ 'libelle' => $p['libelle'], 'detail' => $p['detail'] ], self::programme( $g ) ),
-						'video_url'  => esc_url_raw( $g['video_url'] ),
+						'programme'  => $baby ? [] : array_map( static fn( $p ) => [ 'libelle' => $p['libelle'], 'detail' => $p['detail'] ], self::programme( $g ) ),
+						'video_url'  => $baby ? '' : esc_url_raw( $g['video_url'] ),
 						'min_age'    => $g['min_age'],
 						// Écart d'âge positif = encore trop jeune (information, jamais bloquant).
 						'ans_avant'  => ( $g['min_age'] !== null && $age !== null ) ? max( 0, $g['min_age'] - $age ) : 0,
@@ -598,7 +601,7 @@ class SP_Cal_Passages {
 				'criteres'     => $crits,
 				'a_revoir'     => $revoir,
 				'remarques'    => array_values( array_map( static fn( $r ) => $r['texte'], $res['remarques'] ) ),
-				'video_url'    => $g_vise ? esc_url_raw( $g_vise['video_url'] ) : '',
+				'video_url'    => $g_vise && $cand->categorie !== 'Baby' ? esc_url_raw( $g_vise['video_url'] ) : '',
 			];
 		}
 
