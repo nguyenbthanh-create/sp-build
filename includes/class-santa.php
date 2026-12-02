@@ -577,13 +577,15 @@ class SP_Cal_Santa {
 		if ( ! $s || $s->statut !== 'envoye' ) {
 			if ( ! preg_match( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $limite ) ) $this->retour( $id, 'Date limite à saisir.', false );
 			$d['limite'] = $limite . ':00';
-			$d['public'] = ( $_POST['ouvert_a'] ?? '' ) === 'tous' ? 'tous' : 'adherents';
+			$d['public'] = ( $_POST['public'] ?? '' ) === 'tous' ? 'tous' : 'adherents';
 			if ( $s && $d['limite'] > self::maintenant() ) $annule = $this->annuler_tirage( $s );
 		}
+		// Formats explicites : wpdb force en nombre toute colonne nommée « public » (wp_blogs), « tous » devenait 0.
 		if ( $s ) {
-			if ( $wpdb->update( self::t(), $d, [ 'id' => $id ] ) === false ) $this->retour( $id, 'Enregistrement impossible.', false );
+			if ( $wpdb->update( self::t(), $d, [ 'id' => $id ], array_fill( 0, count( $d ), '%s' ), [ '%d' ] ) === false ) $this->retour( $id, 'Enregistrement impossible.', false );
 		} else {
-			$wpdb->insert( self::t(), $d + [ 'created_at' => self::maintenant() ] );
+			$d['created_at'] = self::maintenant();
+			$wpdb->insert( self::t(), $d, array_fill( 0, count( $d ), '%s' ) );
 			$id = (int) $wpdb->insert_id;
 			if ( ! $id ) $this->retour( 0, 'Enregistrement impossible.', false );
 		}
@@ -905,7 +907,7 @@ class SP_Cal_Santa {
 		echo '<tr><th>Titre</th><td><input class="regular-text" name="titre" required value="' . ( $s ? $v( 'titre' ) : esc_attr( 'Santa secret ' . current_time( 'Y' ) ) ) . '"></td></tr>';
 		if ( ! $envoye ) {
 			echo '<tr><th>Date limite pour participer</th><td><input type="datetime-local" name="limite" required value="' . esc_attr( $s ? str_replace( ' ', 'T', substr( $s->limite, 0, 16 ) ) : '' ) . '"></td></tr>';
-			echo '<tr><th>Participants</th><td><select name="ouvert_a"><option value="adherents">Adhérents seulement</option><option value="tous"' . selected( $s ? $s->public : '', 'tous', false ) . '>Adhérents, entraîneurs et bureau</option></select><p class="description">Un entraîneur ou membre du bureau non adhérent reçoit un lien personnel par e-mail.</p></td></tr>';
+			echo '<tr><th>Participants</th><td><select name="public"><option value="adherents">Adhérents seulement</option><option value="tous"' . selected( $s ? $s->public : '', 'tous', false ) . '>Adhérents, entraîneurs et bureau</option></select><p class="description">Un entraîneur ou membre du bureau non adhérent reçoit un lien personnel par e-mail.</p></td></tr>';
 		}
 		echo '<tr><th>Échange des cadeaux</th><td><input type="date" name="echange_le" value="' . $v( 'echange_le' ) . '"> <input name="lieu" placeholder="Lieu" value="' . $v( 'lieu' ) . '"></td></tr>'; // phpcs:ignore -- échappé par $v
 		echo '<tr><th>Budget</th><td><input name="budget" placeholder="10 € maximum" value="' . $v( 'budget' ) . '"></td></tr>'; // phpcs:ignore -- échappé par $v
