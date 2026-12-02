@@ -306,13 +306,16 @@ class SP_Cal_Passages {
 	 * Grille d'un candidat : programme du grade visé (Parcours) + épreuves transverses qui le
 	 * concernent. Figée sur le candidat (colonne criteres) pour qu'une modification du Parcours
 	 * pendant l'examen ne change pas ce que les juges sont en train de noter.
+	 * Baby (02/12/2026) : pas de programme technique à noter, seulement leurs épreuves ; le
+	 * programme ne revient que si aucune épreuve active ne les concerne (grille jamais vide).
 	 */
 	private function grille( string $cat, string $grade_vise ): array {
-		$out = [];
-		$g   = $this->entree_grade( $cat, $grade_vise );
+		$programme = [];
+		$g         = $this->entree_grade( $cat, $grade_vise );
 		foreach ( $g ? self::programme( $g ) : [] as $p ) {
-			$out[] = $p + [ 'type' => 'niveaux', 'seuil_acquis' => null, 'seuil_revoir' => null, 'unite' => '' ];
+			$programme[] = $p + [ 'type' => 'niveaux', 'seuil_acquis' => null, 'seuil_revoir' => null, 'unite' => '' ];
 		}
+		$epreuves = [];
 		$cle_vise = self::cle_grade( $grade_vise );
 		foreach ( $this->get_epreuves( true ) as $ep ) {
 			if ( $ep->portee === 'categorie' && $ep->portee_valeur !== $cat ) continue;
@@ -320,7 +323,7 @@ class SP_Cal_Passages {
 				$liste = array_map( [ __CLASS__, 'cle_grade' ], (array) ( json_decode( (string) $ep->portee_valeur, true ) ?: [] ) );
 				if ( ! in_array( $cle_vise, $liste, true ) ) continue;
 			}
-			$out[] = [
+			$epreuves[] = [
 				'cle'          => 'e:' . intval( $ep->id ),
 				'libelle'      => $ep->nom,
 				'detail'       => '',
@@ -330,7 +333,7 @@ class SP_Cal_Passages {
 				'unite'        => $ep->unite,
 			];
 		}
-		return $out;
+		return ( $cat === 'Baby' && $epreuves ) ? $epreuves : array_merge( $programme, $epreuves );
 	}
 
 	/** Programme d'un grade du Parcours : [ [ 'cle', 'libelle', 'detail' ], … ] (champs vides ignorés). */
