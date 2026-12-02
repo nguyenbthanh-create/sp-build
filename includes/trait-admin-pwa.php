@@ -329,6 +329,8 @@ trait SpCalPro_Admin_Pwa {
             'parcours'   => SP_Cal_Passages::get_instance()->donnees_eleve( $el ),
             // Passerelle vers la fiche complète (grades, présences, doboks) — unification fiche / PWA, étape 1.
             'fiche_url'  => ( $this->token && ! empty( $el->token ) ) ? $this->token->get_fiche_url( $el->token ) : '',
+            // Santa secret en cours : bouton vers la page personnelle (class-santa.php, 02/12/2026).
+            'santa'      => SP_Cal_Santa::get_instance()->pour_eleve( intval( $el->id ) ),
             // Espace famille : membres actifs à la même adresse, pour passer de l'un à l'autre en haut de l'écran.
             'famille'    => array_map( static function( $m ) use ( $el ) {
                 return array(
@@ -738,6 +740,8 @@ window.addEventListener('error', function(e) {
                 <div id="spcal-assiduite-wrap"></div>
                 <!-- Rappel « passage de grade à venir » — renderGradeRappel() -->
                 <div id="spcal-grade-rappel"></div>
+                <!-- Santa secret — renderSanta() (02/12/2026) -->
+                <div id="spcal-santa-wrap"></div>
                 <div id="spcal-fiche-wrap"></div>
                 <!-- Révision du QCM Dan, adhérents Ado / Adulte à jour — renderQcmDan() (17/11/2026) -->
                 <div id="spcal-qcm-wrap"></div>

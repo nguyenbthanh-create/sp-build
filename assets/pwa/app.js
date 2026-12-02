@@ -404,6 +404,7 @@ function renderAccueil() {
         ficheWrap.innerHTML = '';
         ficheWrap.appendChild(a);
     }
+    renderSanta();
     renderQcmDan();
 
     // Prochains cours
@@ -432,6 +433,20 @@ function renderAccueil() {
         });
     }
     document.getElementById('spcal-prochains-cours').innerHTML = html;
+}
+
+/* Santa secret (class-santa.php) : un bouton par Santa en cours, vers la page personnelle. */
+function renderSanta() {
+    var wrap = document.getElementById('spcal-santa-wrap');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    ((gEleve && gEleve.santa) || []).forEach(function(s) {
+        var a = document.createElement('a');
+        a.className = 'spcal-fiche-link';
+        a.href = s.url;
+        a.innerHTML = '<span class="spcal-fl-ico">🎅</span><span><strong>' + esc(s.titre) + '</strong><small>' + esc(s.texte) + '</small></span><span class="spcal-fl-go">›</span>';
+        wrap.appendChild(a);
+    });
 }
 
 /* Révision du QCM Dan (17/11/2026) : réservée aux adhérents Ado / Adulte dont l'adhésion n'est pas

@@ -29,6 +29,7 @@ require_once plugin_dir_path( __FILE__ ) . 'class-ik-cloture.php';
 require_once plugin_dir_path( __FILE__ ) . 'class-pin-garde.php';
 require_once plugin_dir_path( __FILE__ ) . 'class-mail-queue.php';
 require_once plugin_dir_path( __FILE__ ) . 'class-sondage-front.php';
+require_once plugin_dir_path( __FILE__ ) . 'class-santa.php'; // Santa secret (02/12/2026)
 require_once plugin_dir_path( __FILE__ ) . 'class-docs-adhesion.php';
 require_once plugin_dir_path( __FILE__ ) . 'class-adherents-a-trier.php';
 require_once plugin_dir_path( __FILE__ ) . 'class-menu.php';
@@ -122,6 +123,7 @@ class SpCalPro_Admin {
         SP_Cal_IK_Cloture::get_instance( $this->db );
         SP_Cal_Mail_Queue::get_instance();
         SP_Cal_Sondage_Front::get_instance( $this->db );
+        SP_Cal_Santa::get_instance( $this->db );
         SP_Cal_Menu::init();
     }
 
