@@ -14,6 +14,8 @@
  *   à retourner. L'e-mail ne porte que ce lien, jamais le nom tiré (la file d'envoi garde les
  *   messages). Un adhérent retrouve la page depuis l'application et sa fiche ; un entraîneur ou un
  *   membre du bureau non adhérent n'a que le lien reçu.
+ * - Réglage « espace » : le bouton d'inscription apparaît dans l'espace de l'adhérent dès son ajout à la
+ *   liste, sans attendre l'e-mail d'invitation.
  * - Désistement après l'envoi : on change le moins de tirages possible (une personne, au pire deux).
  * - Les tirages, idées de cadeau et accords s'effacent PURGE_JOURS jours après l'échange.
  *
@@ -28,7 +30,7 @@ class SP_Cal_Santa {
 	private $db;
 
 	const PAGE           = 'sp-cal-santa';
-	const SCHEMA_VERSION = '1';
+	const SCHEMA_VERSION = '2'; // 2 : colonne espace
 	const CAP            = SP_Cal_Roles::CAP_GESTION_ADHESIONS;
 	const CAP_SECOURS    = 'manage_options';
 	const HOOK_PURGE     = 'sp_cal_santa_purge';
@@ -97,6 +99,7 @@ class SP_Cal_Santa {
 			titre varchar(150) NOT NULL DEFAULT '',
 			statut varchar(10) NOT NULL DEFAULT 'ouvert',
 			public varchar(10) NOT NULL DEFAULT 'adherents',
+			espace tinyint(1) NOT NULL DEFAULT 0,
 			limite datetime NOT NULL,
 			echange_le date DEFAULT NULL,
 			lieu varchar(150) NOT NULL DEFAULT '',
@@ -578,6 +581,7 @@ class SP_Cal_Santa {
 			if ( ! preg_match( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $limite ) ) $this->retour( $id, 'Date limite à saisir.', false );
 			$d['limite'] = $limite . ':00';
 			$d['public'] = ( $_POST['public'] ?? '' ) === 'tous' ? 'tous' : 'adherents';
+			$d['espace'] = empty( $_POST['espace'] ) ? '0' : '1';
 			if ( $s && $d['limite'] > self::maintenant() ) $annule = $this->annuler_tirage( $s );
 		}
 		// Formats explicites : wpdb force en nombre toute colonne nommée « public » (wp_blogs), « tous » devenait 0.
@@ -908,6 +912,7 @@ class SP_Cal_Santa {
 		if ( ! $envoye ) {
 			echo '<tr><th>Date limite pour participer</th><td><input type="datetime-local" name="limite" required value="' . esc_attr( $s ? str_replace( ' ', 'T', substr( $s->limite, 0, 16 ) ) : '' ) . '"></td></tr>';
 			echo '<tr><th>Participants</th><td><select name="public"><option value="adherents">Adhérents seulement</option><option value="tous"' . selected( $s ? $s->public : '', 'tous', false ) . '>Adhérents, entraîneurs et bureau</option></select><p class="description">Un entraîneur ou membre du bureau non adhérent reçoit un lien personnel par e-mail.</p></td></tr>';
+			echo '<tr><th>Espace de l\'adhérent</th><td><label><input type="checkbox" name="espace" value="1"' . checked( $s && (int) $s->espace === 1, true, false ) . '> Inscription possible dans l\'espace (application et lien personnel) dès l\'ajout à la liste</label><p class="description">Sans cette case, le bouton n\'y apparaît qu\'après l\'envoi de l\'invitation par e-mail.</p></td></tr>';
 		}
 		echo '<tr><th>Échange des cadeaux</th><td><input type="date" name="echange_le" value="' . $v( 'echange_le' ) . '"> <input name="lieu" placeholder="Lieu" value="' . $v( 'lieu' ) . '"></td></tr>'; // phpcs:ignore -- échappé par $v
 		echo '<tr><th>Budget</th><td><input name="budget" placeholder="10 € maximum" value="' . $v( 'budget' ) . '"></td></tr>'; // phpcs:ignore -- échappé par $v
@@ -948,13 +953,13 @@ class SP_Cal_Santa {
 		foreach ( (array) $wpdb->get_results( "SELECT * FROM {$this->table_eleves()} WHERE actif = 1 ORDER BY nom, prenom" ) as $e ) {
 			$noms[ self::cle_nom( $e->prenom . ' ' . $e->nom ) ] = true;
 			if ( isset( $deja[ 'eleve:' . $e->id ] ) ) continue;
-			$choix[ 'eleve:' . $e->id ] = [ mb_strtoupper( (string) $e->nom ) . ' ' . $e->prenom, (string) $e->categorie_age ];
+			$choix[ 'eleve:' . $e->id ] = [ mb_strtoupper( (string) $e->nom ) . ' ' . $e->prenom, (string) $e->categorie_age, trim( (string) ( $e->saison ?? '' ) ) ];
 		}
 		if ( $s->public === 'tous' ) {
 			foreach ( (array) $wpdb->get_results( "SELECT * FROM {$this->table_trainers()} WHERE actif = 1 ORDER BY nom" ) as $t ) {
 				// Déjà proposé comme adhérent : une seule invitation.
 				if ( isset( $deja[ 'trainer:' . $t->id ] ) || isset( $noms[ self::cle_nom( (string) $t->nom ) ] ) ) continue;
-				$choix[ 'trainer:' . $t->id ] = [ ( $t->nom_public ?? '' ) ?: $t->nom, 'Encadrement / bureau' ];
+				$choix[ 'trainer:' . $t->id ] = [ ( $t->nom_public ?? '' ) ?: $t->nom, '', 'Encadrement / bureau' ];
 			}
 		}
 		echo '<div class="box"><h2>2. Choisir les invités</h2>';
@@ -963,9 +968,20 @@ class SP_Cal_Santa {
 			return;
 		}
 		self::debut_form( $s->id, 'inviter' );
-		echo '<div class="barre"><input type="search" placeholder="Chercher un nom" data-cherche="#sp-santa-choix label"><label><input type="checkbox" data-tout="#sp-santa-choix"> Tout cocher (noms affichés)</label></div><div class="liste choix" id="sp-santa-choix">';
-		foreach ( $choix as $v => [ $nom, $cat ] ) echo '<label><input type="checkbox" name="qui[]" value="' . esc_attr( $v ) . '"> ' . esc_html( $nom ) . ' <small style="color:#646970">' . esc_html( $cat ) . '</small></label>';
+		echo '<div class="barre"><input type="search" placeholder="Chercher un nom" data-cherche="#sp-santa-choix label"><label><input type="checkbox" data-tout="#sp-santa-choix"> Tout cocher (noms affichés)</label>';
+		$saisons = array_unique( array_column( $choix, 2 ) );
+		usort( $saisons, static function ( $a, $b ) { return [ $a === '', ! ctype_digit( substr( $a, 0, 1 ) ), $b ] <=> [ $b === '', ! ctype_digit( substr( $b, 0, 1 ) ), $a ]; } );
+		self::filtre( '#sp-santa-choix > label', 'Toutes les saisons', 'Trier par saison', $saisons, 'Saison non renseignée' );
+		echo '<span data-compte="#sp-santa-choix"></span></div><div class="liste choix" id="sp-santa-choix">';
+		foreach ( $choix as $v => [ $nom, $cat, $sai ] ) echo '<label data-cle="' . esc_attr( $sai ) . '"><input type="checkbox" name="qui[]" value="' . esc_attr( $v ) . '"> ' . esc_html( $nom ) . ' <small style="color:#646970">' . esc_html( implode( ' · ', array_filter( [ $cat, $sai ] ) ) ) . '</small></label>';
 		echo '</div><p><button class="button">Ajouter à la liste</button> <span class="description">Aucun e-mail ne part à cette étape.</span></p></form></div>';
+	}
+
+	/** Liste « filtrer / trier » : les lignes $cible portent leur valeur dans data-cle (voir script()). */
+	private static function filtre( string $cible, string $tous, string $tri, array $valeurs, string $vide ): void {
+		echo '<select data-filtre="' . esc_attr( $cible ) . '"><option value="">' . esc_html( $tous ) . '</option><option value="tri">' . esc_html( $tri ) . '</option>';
+		foreach ( $valeurs as $v ) echo '<option value="=' . esc_attr( $v ) . '">' . esc_html( $v === '' ? $vide : $v ) . '</option>';
+		echo '</select>';
 	}
 
 	/** Nom sans accents ni ordre (« NOM Prénom » = « Prénom Nom ») : repère un entraîneur aussi adhérent. */
@@ -979,11 +995,35 @@ class SP_Cal_Santa {
 		?>
 		<script>
 		(function () {
-			document.querySelectorAll('[data-cherche]').forEach(function (i) {
-				i.addEventListener('input', function () {
-					var q = i.value.toLowerCase();
-					document.querySelectorAll(i.dataset.cherche).forEach(function (l) { l.style.display = l.textContent.toLowerCase().indexOf(q) < 0 ? 'none' : ''; });
+			// Recherche et filtre (saison, groupe) d'une même liste s'ajoutent ; « trier » range sans rien masquer.
+			function appliquer(form) {
+				var i = form.querySelector('[data-cherche]'), f = form.querySelector('[data-filtre]');
+				if (!i || !f) return;
+				var q = i.value.toLowerCase(), v = f.value, rang = {};
+				[].forEach.call(f.options, function (o, n) { if (o.value.charAt(0) === '=') rang[o.value] = n; });
+				var l = [].slice.call(form.querySelectorAll(f.dataset.filtre));
+				l.forEach(function (x, n) {
+					if (x.dataset.n === undefined) x.dataset.n = n;
+					x.style.display = x.textContent.toLowerCase().indexOf(q) < 0 || (v.charAt(0) === '=' && v !== '=' + x.dataset.cle) ? 'none' : '';
 				});
+				l.sort(function (a, b) { return (v === 'tri' ? rang['=' + a.dataset.cle] - rang['=' + b.dataset.cle] : 0) || a.dataset.n - b.dataset.n; });
+				l.forEach(function (x) { x.parentNode.appendChild(x); });
+				compter(form);
+			}
+			function compter(form) {
+				var c = form.querySelector('[data-compte]');
+				if (!c) return;
+				var l = [].slice.call(form.querySelectorAll(c.dataset.compte + ' input[type=checkbox]:checked'));
+				var m = l.filter(function (x) { return x.offsetParent === null; }).length;
+				c.textContent = l.length + ' coché(s)' + (m ? ', dont ' + m + ' non affiché(s)' : '');
+			}
+			document.querySelectorAll('[data-filtre]').forEach(function (f) {
+				f.addEventListener('change', function () { appliquer(f.form); });
+				f.form.addEventListener('change', function () { compter(f.form); });
+				compter(f.form);
+			});
+			document.querySelectorAll('[data-cherche]').forEach(function (i) {
+				i.addEventListener('input', function () { appliquer(i.form); });
 				i.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
 			});
 			document.querySelectorAll('[data-tout]').forEach(function (c) {
@@ -1021,11 +1061,14 @@ class SP_Cal_Santa {
 		}
 		$groupes = array_unique( array_filter( array_map( static function ( $p ) { return $p->groupe; }, $parts ) ) );
 		sort( $groupes );
+		$filtre = in_array( '', array_column( $parts, 'groupe' ), true ) ? array_merge( $groupes, [ '' ] ) : $groupes;
 		self::debut_form( $s->id, 'lot' );
-		echo '<div class="barre"><input type="search" placeholder="Chercher un nom, un groupe…" data-cherche="#sp-santa-parts tbody tr"><label><input type="checkbox" data-tout="#sp-santa-parts"> Tout cocher (lignes affichées)</label></div>';
+		echo '<div class="barre"><input type="search" placeholder="Chercher un nom, un groupe…" data-cherche="#sp-santa-parts tbody tr"><label><input type="checkbox" data-tout="#sp-santa-parts"> Tout cocher (lignes affichées)</label>';
+		self::filtre( '#sp-santa-parts tbody tr', 'Tous les groupes', 'Trier par groupe', $filtre, 'Sans groupe' );
+		echo '<span data-compte="#sp-santa-parts"></span></div>';
 		echo '<div class="liste"><table class="widefat striped" id="sp-santa-parts"><thead><tr><th></th><th>Nom</th><th>Réponse</th><th>Groupe</th><th>Accord parent</th><th>E-mail</th></tr></thead><tbody>';
 		foreach ( $parts as $p ) {
-			echo '<tr><td><input type="checkbox" name="p[]" value="' . (int) $p->id . '"></td><td>' . esc_html( $p->nom ) . ( $p->actif ? '' : ' <em>(inactif)</em>' ) . ( $p->type === 'trainer' ? ' <small>encadrement</small>' : '' ) . '</td>'
+			echo '<tr data-cle="' . esc_attr( $p->groupe ) . '"><td><input type="checkbox" name="p[]" value="' . (int) $p->id . '"></td><td>' . esc_html( $p->nom ) . ( $p->actif ? '' : ' <em>(inactif)</em>' ) . ( $p->type === 'trainer' ? ' <small>encadrement</small>' : '' ) . '</td>'
 				. '<td>' . esc_html( self::REPONSES[ $p->reponse ] ?? '' ) . '</td><td>' . esc_html( $p->groupe ) . '</td>'
 				. '<td>' . ( $p->mineur ? ( $p->accord !== '' ? '✅ ' . esc_html( $p->accord ) : '—' ) : 'adulte' ) . '</td>'
 				. '<td>' . ( $p->email === '' ? 'manquant' : ( $p->invite_le ? 'invité le ' . esc_html( self::fr( $p->invite_le, false ) ) : 'pas encore invité' ) ) . '</td></tr>';
@@ -1113,7 +1156,7 @@ class SP_Cal_Santa {
 		global $wpdb;
 		$rows = (array) $wpdb->get_results( $wpdb->prepare(
 			'SELECT p.*, s.titre, s.statut, s.limite FROM ' . self::t_p() . ' p INNER JOIN ' . self::t() . " s ON s.id = p.santa_id
-			 WHERE p.type = 'eleve' AND p.ref_id = %d AND ( p.invite_le IS NOT NULL OR p.reponse = 'oui' ) AND s.statut <> 'clos' ORDER BY s.id DESC", $eleve_id
+			 WHERE p.type = 'eleve' AND p.ref_id = %d AND ( p.invite_le IS NOT NULL OR s.espace = 1 OR p.reponse = 'oui' ) AND s.statut <> 'clos' ORDER BY s.id DESC", $eleve_id
 		) );
 		$out = [];
 		foreach ( $rows as $r ) {
