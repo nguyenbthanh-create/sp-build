@@ -577,11 +577,11 @@ class SP_Cal_Santa {
 		if ( ! $s || $s->statut !== 'envoye' ) {
 			if ( ! preg_match( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $limite ) ) $this->retour( $id, 'Date limite à saisir.', false );
 			$d['limite'] = $limite . ':00';
-			$d['public'] = ( $_POST['public'] ?? '' ) === 'tous' ? 'tous' : 'adherents';
+			$d['public'] = ( $_POST['ouvert_a'] ?? '' ) === 'tous' ? 'tous' : 'adherents';
 			if ( $s && $d['limite'] > self::maintenant() ) $annule = $this->annuler_tirage( $s );
 		}
 		if ( $s ) {
-			$wpdb->update( self::t(), $d, [ 'id' => $id ] );
+			if ( $wpdb->update( self::t(), $d, [ 'id' => $id ] ) === false ) $this->retour( $id, 'Enregistrement impossible.', false );
 		} else {
 			$wpdb->insert( self::t(), $d + [ 'created_at' => self::maintenant() ] );
 			$id = (int) $wpdb->insert_id;
@@ -611,7 +611,7 @@ class SP_Cal_Santa {
 		if ( ! self::inscriptions_ouvertes( $s ) ) $this->retour( $s->id, 'La date limite est passée : modifiez-la d\'abord.', false );
 		$cible = array_filter( $this->participants( $s->id ), static function ( $p ) { return ! $p->invite_le && $p->actif && $p->reponse === 'invite'; } );
 		$r     = SP_Cal_Mail_Queue::envoyer_lot( self::mails_invitation( $s, $cible, false ), 'Santa secret : invitations' );
-		foreach ( $cible as $p ) $wpdb->update( self::t_p(), [ 'invite_le' => self::maintenant() ], [ 'id' => $p->id ] );
+		foreach ( $cible as $p ) if ( ! isset( $r['echecs'][ $p->email ] ) ) $wpdb->update( self::t_p(), [ 'invite_le' => self::maintenant() ], [ 'id' => $p->id ] );
 		$this->journaliser( $s->id, 'Invitations envoyées à ' . count( $cible ) . ' personne(s)' );
 		$this->retour( $s->id, 'Invitations : ' . self::bilan( $r ), ! $r['echecs'] );
 	}
@@ -621,7 +621,7 @@ class SP_Cal_Santa {
 		if ( ! self::inscriptions_ouvertes( $s ) ) $this->retour( $s->id, 'La date limite est passée.', false );
 		$cible = array_filter( $this->participants( $s->id ), static function ( $p ) { return $p->invite_le && $p->actif && $p->reponse === 'invite'; } );
 		$r     = SP_Cal_Mail_Queue::envoyer_lot( self::mails_invitation( $s, $cible, true ), 'Santa secret : rappel' );
-		foreach ( $cible as $p ) $wpdb->update( self::t_p(), [ 'relance_le' => self::maintenant() ], [ 'id' => $p->id ] );
+		foreach ( $cible as $p ) if ( ! isset( $r['echecs'][ $p->email ] ) ) $wpdb->update( self::t_p(), [ 'relance_le' => self::maintenant() ], [ 'id' => $p->id ] );
 		$this->journaliser( $s->id, 'Rappel envoyé à ' . count( $cible ) . ' personne(s)' );
 		$this->retour( $s->id, 'Rappel : ' . self::bilan( $r ), ! $r['echecs'] );
 	}
@@ -905,7 +905,7 @@ class SP_Cal_Santa {
 		echo '<tr><th>Titre</th><td><input class="regular-text" name="titre" required value="' . ( $s ? $v( 'titre' ) : esc_attr( 'Santa secret ' . current_time( 'Y' ) ) ) . '"></td></tr>';
 		if ( ! $envoye ) {
 			echo '<tr><th>Date limite pour participer</th><td><input type="datetime-local" name="limite" required value="' . esc_attr( $s ? str_replace( ' ', 'T', substr( $s->limite, 0, 16 ) ) : '' ) . '"></td></tr>';
-			echo '<tr><th>Participants</th><td><select name="public"><option value="adherents">Adhérents seulement</option><option value="tous"' . selected( $s ? $s->public : '', 'tous', false ) . '>Adhérents, entraîneurs et bureau</option></select><p class="description">Un entraîneur ou membre du bureau non adhérent reçoit un lien personnel par e-mail.</p></td></tr>';
+			echo '<tr><th>Participants</th><td><select name="ouvert_a"><option value="adherents">Adhérents seulement</option><option value="tous"' . selected( $s ? $s->public : '', 'tous', false ) . '>Adhérents, entraîneurs et bureau</option></select><p class="description">Un entraîneur ou membre du bureau non adhérent reçoit un lien personnel par e-mail.</p></td></tr>';
 		}
 		echo '<tr><th>Échange des cadeaux</th><td><input type="date" name="echange_le" value="' . $v( 'echange_le' ) . '"> <input name="lieu" placeholder="Lieu" value="' . $v( 'lieu' ) . '"></td></tr>'; // phpcs:ignore -- échappé par $v
 		echo '<tr><th>Budget</th><td><input name="budget" placeholder="10 € maximum" value="' . $v( 'budget' ) . '"></td></tr>'; // phpcs:ignore -- échappé par $v
@@ -1005,8 +1005,8 @@ class SP_Cal_Santa {
 		$n1 = count( self::mails_invitation( $s, $a_inviter, false ) );
 		$n2 = count( self::mails_invitation( $s, $a_relancer, true ) );
 		echo '<p>' . count( $a_inviter ) . ' personne(s) à inviter (' . esc_html( self::prevision( $n1 ) ) . ', un seul par adresse). ' . count( $a_relancer ) . ' sans réponse.</p>';
-		if ( $a_inviter ) self::bouton( $s->id, 'invits', "Envoyer les invitations ($n1 e-mails)", 'button button-primary', "Envoyer $n1 e-mail(s) d'invitation ?" );
-		if ( $n2 ) self::bouton( $s->id, 'relancer', "Relancer ceux qui n'ont pas répondu ($n2 e-mails)", 'button', "Envoyer $n2 rappel(s) ?" );
+		if ( $a_inviter ) self::bouton( $s->id, 'invits', "Envoyer les invitations ($n1 e-mail(s))", 'button button-primary', "Envoyer $n1 e-mail(s) d'invitation ?" );
+		if ( $n2 ) self::bouton( $s->id, 'relancer', "Relancer ceux qui n'ont pas répondu ($n2 e-mail(s))", 'button', "Envoyer $n2 rappel(s) ?" );
 		self::bouton( $s->id, 'cloturer', 'Clôturer les inscriptions maintenant', 'button', 'Clôturer les inscriptions ?' );
 		echo '</div>';
 	}
@@ -1069,7 +1069,7 @@ class SP_Cal_Santa {
 		if ( $s->statut === 'tire' ) {
 			$n = count( array_filter( $parts, static function ( $p ) { return $p->reponse === 'oui' && $p->email !== ''; } ) );
 			echo '<p><strong>Le tirage est fait et reste caché.</strong> Rien n\'est envoyé (' . esc_html( self::prevision( $n ) ) . ').</p>';
-			self::bouton( $s->id, 'envoyer', "Envoyer le tirage ($n e-mails)", 'button button-primary', "Envoyer le tirage à tous ? Il ne pourra plus être relancé." );
+			self::bouton( $s->id, 'envoyer', "Envoyer le tirage ($n e-mail(s))", 'button button-primary', "Envoyer le tirage à tous ? Il ne pourra plus être relancé." );
 			self::bouton( $s->id, 'tirer', 'Refaire le tirage', 'button', 'Refaire le tirage ? Le précédent est perdu.' );
 		} elseif ( ! $bloque ) {
 			self::bouton( $s->id, 'tirer', 'Lancer le tirage (sans envoyer)', 'button button-primary' );
