@@ -648,6 +648,8 @@ SWJS;
             // l'extension est absente. Ouverte dans l'application même (scope « / ») : sur iPhone, l'application
             // installée ne partage pas son stockage avec Safari, la page doit voir la session de l'application.
             'qcmUrl'      => function_exists( 'claira_tkd_qcm_page_url' ) ? (string) claira_tkd_qcm_page_url() : '',
+            // Cartes de révision des keups (TKD Parcours 1.19.1, 03/12/2026) : page publique [claira_cartes_club].
+            'cartesUrl'   => function_exists( 'claira_tkd_cartes_club_page_url' ) ? (string) claira_tkd_cartes_club_page_url() : '',
         ) );
 
         ob_start();
@@ -745,6 +747,8 @@ window.addEventListener('error', function(e) {
                 <div id="spcal-fiche-wrap"></div>
                 <!-- Révision du QCM Dan, adhérents Ado / Adulte à jour — renderQcmDan() (17/11/2026) -->
                 <div id="spcal-qcm-wrap"></div>
+                <!-- Cartes de révision des keups, sauf Baby — renderCartesClub() (03/12/2026) -->
+                <div id="spcal-cartes-wrap"></div>
                 <div class="spcal-section-title">Prochains cours</div>
                 <div id="spcal-prochains-cours"><div class="spcal-empty">Chargement…</div></div>
             </section>

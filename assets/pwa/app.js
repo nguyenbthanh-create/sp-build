@@ -271,6 +271,7 @@ function initEntraineur(pin, opts) {
             }
             hide('spcal-ptg-logout');
             renderQcmDan(true);
+            renderCartesClub(true);
         }
         // Header entraineur
         document.getElementById('spcal-header-name').textContent = gEntr && gEntr.nom ? gEntr.nom : 'Espace entraîneur';
@@ -406,6 +407,7 @@ function renderAccueil() {
     }
     renderSanta();
     renderQcmDan();
+    renderCartesClub();
 
     // Prochains cours
     var html = '';
@@ -469,6 +471,22 @@ function renderQcmDan(entraineur) {
     a.className = 'spcal-fiche-link spcal-qcm-link';
     a.href = CFG.qcmUrl;
     a.innerHTML = '<span class="spcal-fl-ico">🎓</span><span><strong>Réviser le QCM Dan</strong><small>Questions officielles FFTDA, examen blanc</small></span><span class="spcal-fl-go">›</span>';
+    wrap.appendChild(a);
+}
+
+/* Cartes de révision des keups (03/12/2026) : page publique de TKD Parcours, pour tous les adhérents sauf
+   les Baby (hors du parcours), et pour l'entraîneur ouvert par son lien. Même fenêtre, comme le QCM. L'adresse
+   ne porte que la catégorie (#cartes=e ou #cartes=a) : les grades d'ici ne suivent pas la numérotation des cahiers. */
+function renderCartesClub(entraineur) {
+    var wrap = document.getElementById('spcal-cartes-wrap');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    var cat = gEleve && !entraineur ? (gEleve.categorie_age || '') : '';
+    if (!CFG.cartesUrl || (!entraineur && (!gEleve || /baby/i.test(cat)))) return;
+    var a = document.createElement('a');
+    a.className = 'spcal-fiche-link spcal-qcm-link';
+    a.href = CFG.cartesUrl + (/ado|adulte/i.test(cat) ? '#cartes=a' : (/enfant/i.test(cat) ? '#cartes=e' : ''));
+    a.innerHTML = '<span class="spcal-fl-ico">🎴</span><span><strong>Cartes de révision</strong><small>Tire tes cartes comme au passage de grade</small></span><span class="spcal-fl-go">›</span>';
     wrap.appendChild(a);
 }
 
