@@ -923,7 +923,7 @@ class SP_Cal_Trainer_App {
 				var panel = document.getElementById('sda-panel');
 				if (!panel) return;
 				var calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-				try { panel.scrollIntoView({ block: 'nearest', behavior: calme ? 'auto' : 'smooth' }); } catch (e) { panel.scrollIntoView(false); }
+				try { panel.scrollIntoView({ block: 'nearest' }); } catch (e) { panel.scrollIntoView(false); } // instantané : le défilement « fluide » ne part pas toujours (onglet en arrière-plan, anciens téléphones)
 				var d = panel.querySelector('.sda-panel-date');
 				if (d && !calme) { d.classList.remove('sda-flash'); void d.offsetWidth; d.classList.add('sda-flash'); }
 			}
