@@ -250,7 +250,7 @@ class SP_Cal_Trainer_App {
 	public static function annulable( array $occ ): string {
 		if ( ! empty( $occ['annul_id'] ) ) return 'Ce cours est déjà annulé.';
 		$auj = current_time( 'Y-m-d' );
-		$max = gmdate( 'Y-m-d', strtotime( $auj . ' +' . self::ANNUL_JOURS . ' days' ) );
+		$max = date( 'Y-m-d', strtotime( $auj . ' +' . self::ANNUL_JOURS . ' days' ) );
 		if ( $occ['date'] < $auj || $occ['date'] > $max ) return 'Depuis l\'application, on annule seulement les cours des ' . self::ANNUL_JOURS . ' prochains jours.';
 		$fin = substr( (string) ( $occ['heure_fin'] ?? '' ), 0, 5 );
 		if ( $occ['date'] === $auj && $fin !== '' && $fin <= current_time( 'H:i' ) ) return 'Ce cours est déjà terminé.';
@@ -363,7 +363,7 @@ class SP_Cal_Trainer_App {
 		$id = (int) $wpdb->insert_id;
 
 		$map = array_filter( (array) get_option( self::OPT_ANNUL_APP, [] ), static function ( $a ) {
-			return ( $a['date'] ?? '' ) >= gmdate( 'Y-m-d', strtotime( current_time( 'Y-m-d' ) . ' -30 days' ) );
+			return ( $a['date'] ?? '' ) >= date( 'Y-m-d', strtotime( current_time( 'Y-m-d' ) . ' -30 days' ) );
 		} );
 		$map[ $id ] = [ 'par' => (int) $me->id, 'date' => $occ['date'] ];
 		update_option( self::OPT_ANNUL_APP, $map, false );
