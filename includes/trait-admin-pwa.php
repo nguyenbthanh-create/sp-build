@@ -392,8 +392,26 @@ trait SpCalPro_Admin_Pwa {
         $occs     = $this->db->get_slot_occurrences( $from, $to );
         $cours    = array();
         $encadrement_par_date = array();
+        global $wpdb;
+        $te = $this->db->table_events();
         foreach ( $occs as $occ ) {
-            if ( $occ['annul_id'] ) continue;
+            // Cours annulé : affiché barré avec son motif (04/12/2026), « rétablir » seulement pour une
+            // annulation faite depuis l'application (SP_Cal_Trainer_App).
+            if ( $occ['annul_id'] ) {
+                $cours[] = array(
+                    'slot_id'     => intval( $occ['slot_id'] ),
+                    'date'        => $occ['date'],
+                    'heure_debut' => $occ['heure_debut'] ?? '',
+                    'heure_fin'   => $occ['heure_fin']   ?? '',
+                    'titre'       => $occ['titre']        ?? '',
+                    'categorie'   => $occ['categorie']    ?? '',
+                    'annule'      => true,
+                    'motif'       => (string) $wpdb->get_var( $wpdb->prepare( "SELECT description FROM $te WHERE id=%d", $occ['annul_id'] ) ),
+                    'retablir'    => SP_Cal_Trainer_App::annulation_app( $occ['annul_id'] ) && $occ['date'] >= current_time( 'Y-m-d' ),
+                );
+                if ( count( $cours ) >= $nb ) break;
+                continue;
+            }
             if ( ! isset( $encadrement_par_date[ $occ['date'] ] ) ) {
                 $encadrement_par_date[ $occ['date'] ] = $this->encadrement_du_jour( $occ['date'] );
             }
@@ -406,6 +424,7 @@ trait SpCalPro_Admin_Pwa {
                 'titre'       => $occ['titre']        ?? '',
                 'categorie'   => $occ['categorie']    ?? '',
                 'encadrement' => $encadrement_par_date[ $occ['date'] ],
+                'annulable'   => SP_Cal_Trainer_App::annulable( $occ ) === '',
             );
             if ( count( $cours ) >= $nb ) break;
         }

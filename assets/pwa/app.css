@@ -268,3 +268,22 @@
 /* ── CALENDRIER ──────────────────────────────────────────────── */
 .spcal-cal-month{font-size:13px;font-weight:700;color:rgba(255,255,255,.4);text-transform:uppercase;letter-spacing:.8px;margin:20px 0 10px;}
 .spcal-cal-month:first-child{margin-top:0;}
+
+/* Annulation d'un cours depuis l'application (04/12/2026) */
+.spcal-cours-card.annule{border-left-color:#ef4444;opacity:.85;}
+.spcal-cours-card.annule .spcal-cours-titre,.spcal-cours-card.annule .spcal-cours-heure{text-decoration:line-through;color:rgba(255,255,255,.55);}
+.spcal-cours-annule{font-size:12px;color:#fca5a5;margin-top:4px;white-space:normal;}
+.spcal-annul-btn{margin-top:8px;background:transparent;border:1px solid rgba(239,68,68,.6);color:#fca5a5;border-radius:8px;padding:5px 10px;font:inherit;font-size:12px;cursor:pointer;}
+.spcal-annul-btn.retablir{border-color:rgba(34,197,94,.6);color:#86efac;}
+.spcal-annul-fond{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:flex-end;justify-content:center;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom));}
+.spcal-annul-boite{background:#1a1a1a;color:#fff;border-radius:14px;padding:18px;width:100%;max-width:420px;box-shadow:0 8px 30px rgba(0,0,0,.5);}
+.spcal-annul-boite h3{margin:0 0 10px;font-size:17px;}
+.spcal-annul-cours{font-size:14px;color:rgba(255,255,255,.8);margin-bottom:12px;line-height:1.4;}
+.spcal-annul-boite label{display:block;font-size:13px;color:rgba(255,255,255,.7);margin-bottom:4px;}
+.spcal-annul-boite textarea{width:100%;box-sizing:border-box;background:#0d0d0d;color:#fff;border:1px solid #333;border-radius:8px;padding:8px;font:inherit;font-size:16px;resize:vertical;}
+.spcal-annul-info{font-size:13px;color:rgba(255,255,255,.75);margin:10px 0 14px;}
+.spcal-annul-actions{display:flex;gap:10px;}
+.spcal-annul-actions button{flex:1;border:0;border-radius:10px;padding:11px;font:inherit;font-size:15px;font-weight:600;cursor:pointer;}
+.spcal-annul-non{background:#333;color:#fff;}
+.spcal-annul-oui{background:#ef4444;color:#fff;}
+.spcal-annul-oui:disabled,.spcal-annul-non:disabled{opacity:.45;cursor:default;}

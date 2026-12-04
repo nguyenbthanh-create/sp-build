@@ -218,12 +218,12 @@ function initEntraineurToken(tt) {
             return;
         }
         spCalManifestPour(tt, 'e'); // l'icône de l'écran d'accueil rouvre le mode entraîneur (19/11/2026)
-        initEntraineur(r.pin, {nom: r.nom, dispos_url: r.dispos_url, saisie_url: r.saisie_url || ''});
+        initEntraineur(r.pin, {nom: r.nom, dispos_url: r.dispos_url, saisie_url: r.saisie_url || '', token: tt});
     })
     .catch(function() { showError('Erreur de connexion. Réessayez.'); });
 }
 
-var gEntr = null; // {nom, dispos_url} en mode lien personnel
+var gEntr = null; // {nom, dispos_url, saisie_url, token} en mode lien personnel
 function initEntraineur(pin, opts) {
     var today = new Date().toISOString().slice(0,10);
     fetch(CFG.apiBase + '/pointage/cours', {
@@ -418,7 +418,7 @@ function renderAccueil() {
         shown.forEach(function(c) {
             var today    = isToday(c.date);
             var tomorrow = isTomorrow(c.date);
-            var cls      = today ? ' today' : (tomorrow ? ' tomorrow' : '');
+            var cls      = (today ? ' today' : (tomorrow ? ' tomorrow' : '')) + (c.annule ? ' annule' : '');
             var badge    = today ? '<span class="spcal-cours-badge spcal-badge-today">Aujourd\'hui</span>'
                          : (tomorrow ? '<span class="spcal-cours-badge spcal-badge-tomorrow">Demain</span>' : '');
             html += '<div class="spcal-cours-card'+cls+'">'+
@@ -662,7 +662,7 @@ function renderCalendrier() {
         }
         var today    = isToday(c.date);
         var tomorrow = isTomorrow(c.date);
-        var cls      = today ? ' today' : (tomorrow ? ' tomorrow' : '');
+        var cls      = (today ? ' today' : (tomorrow ? ' tomorrow' : '')) + (c.annule ? ' annule' : '');
         var badge    = today ? '<span class="spcal-cours-badge spcal-badge-today">Aujourd\'hui</span>'
                      : (tomorrow ? '<span class="spcal-cours-badge spcal-badge-tomorrow">Demain</span>' : '');
         html +=
@@ -1586,10 +1586,71 @@ function spCalAddLog(nom, status, sante) {
 /* Encadrement du jour (mode entraîneur, route /calendrier/club) : entraîneurs disponibles d'après
    leurs disponibilités, ou alerte si personne ne s'est encore déclaré. Absent pour les adhérents. */
 function spCalEncadrementHtml(c) {
+    if (c && c.annule) return '<div class="spcal-cours-annule">🚫 Annulé' + (c.motif ? ' : ' + esc(c.motif) : '') + '</div>' + spCalAnnulBouton(c);
     if (!c || !Array.isArray(c.encadrement)) return '';
-    if (!c.encadrement.length) return '<div class="spcal-cours-encadr vide">⚠️ Encadrement non renseigné</div>';
-    return '<div class="spcal-cours-encadr">👤 ' + c.encadrement.map(esc).join(', ') + '</div>';
+    if (!c.encadrement.length) return '<div class="spcal-cours-encadr vide">⚠️ Encadrement non renseigné</div>' + spCalAnnulBouton(c);
+    return '<div class="spcal-cours-encadr">👤 ' + c.encadrement.map(esc).join(', ') + '</div>' + spCalAnnulBouton(c);
 }
+
+/* Annulation d'un cours depuis l'application (04/12/2026) : entraîneurs et bureau, par leur lien
+   personnel seulement (pas le PIN commun), cours des 7 prochains jours (c.annulable, calculé par le
+   serveur). Une annulation faite ici peut y être rétablie (c.retablir). Route /entraineur/annulation. */
+function spCalAnnulBouton(c) {
+    if (!gEntr || !gEntr.token || !/^\d{4}-\d{2}-\d{2}$/.test(c.date || '')) return '';
+    var arg = parseInt(c.slot_id, 10) + ",'" + c.date + "'";
+    if (c.annule && c.retablir) return '<button type="button" class="spcal-annul-btn retablir" onclick="spCalAnnulOuvrir(' + arg + ',true)">↩️ Rétablir le cours</button>';
+    if (!c.annule && c.annulable) return '<button type="button" class="spcal-annul-btn" onclick="spCalAnnulOuvrir(' + arg + ',false)">🚫 Annuler ce cours</button>';
+    return '';
+}
+
+function spCalAnnulPost(etape, c, motif) {
+    return fetch((CFG.apiBase || '/wp-json/spcal/v1') + '/entraineur/annulation', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token: gEntr.token, slot_id: c.slot_id, date: c.date, etape: etape, motif: motif || ''})
+    }).then(function(r){ return r.json(); });
+}
+
+function spCalAnnulOuvrir(slot, date, retablir) {
+    var c = null;
+    gCours.forEach(function(x){ if (parseInt(x.slot_id, 10) === slot && x.date === date) c = x; });
+    if (!c || !gEntr) return;
+    var fond = document.createElement('div');
+    fond.className = 'spcal-annul-fond';
+    fond.innerHTML = '<div class="spcal-annul-boite" role="dialog" aria-modal="true">'
+        + '<h3>' + (retablir ? 'Rétablir ce cours ?' : 'Annuler ce cours ?') + '</h3>'
+        + '<div class="spcal-annul-cours"><strong>' + esc(c.titre) + '</strong><br>' + esc(fmtDateJour(c.date)) + ' · ' + esc(fmtHeure(c.heure_debut)) + '</div>'
+        + (retablir ? '' : '<label for="spcal-annul-motif">Motif (envoyé aux adhérents)</label><textarea id="spcal-annul-motif" maxlength="500" rows="3" placeholder="Ex. : empêchement de l\'entraîneur, salle indisponible…"></textarea>')
+        + '<p class="spcal-annul-info">' + (retablir ? 'Les adhérents, le bureau et les entraîneurs du jour seront prévenus par e-mail que le cours est maintenu.' : 'Calcul des personnes à prévenir…') + '</p>'
+        + '<div class="spcal-annul-actions"><button type="button" class="spcal-annul-non">Retour</button>'
+        + '<button type="button" class="spcal-annul-oui"' + (retablir ? '' : ' disabled') + '>' + (retablir ? 'Rétablir le cours' : 'Annuler le cours') + '</button></div></div>';
+    document.body.appendChild(fond);
+    var info = fond.querySelector('.spcal-annul-info'), oui = fond.querySelector('.spcal-annul-oui'),
+        non = fond.querySelector('.spcal-annul-non'), motif = fond.querySelector('textarea'), pret = retablir, fini = false;
+    function fermer() { fond.remove(); if (fini) spCalLoadCalendrierClub(gPin); }
+    function maj() { if (!retablir) oui.disabled = !pret || motif.value.trim().length < 3; }
+    non.onclick = fermer;
+    fond.addEventListener('click', function(e){ if (e.target === fond) fermer(); });
+    if (!retablir) {
+        motif.addEventListener('input', maj);
+        spCalAnnulPost('apercu', c).then(function(r) {
+            if (!r.success) { info.textContent = r.message || 'Annulation impossible.'; return; }
+            info.textContent = r.adherents + ' adhérent(s) prévenu(s) par e-mail, ainsi que ' + r.equipe + ' personne(s) du bureau et des entraîneurs du jour.';
+            pret = true; maj();
+        }).catch(function(){ info.textContent = 'Erreur de connexion. Réessayez.'; });
+    }
+    oui.onclick = function() {
+        oui.disabled = true; non.disabled = true;
+        info.textContent = 'Envoi en cours…';
+        spCalAnnulPost(retablir ? 'retablir' : 'annuler', c, motif ? motif.value : '').then(function(r) {
+            non.disabled = false;
+            info.textContent = r.message || (r.success ? 'C\'est fait.' : 'Échec.');
+            if (r.success) { fini = true; oui.style.display = 'none'; non.textContent = 'Fermer'; if (motif) motif.disabled = true; }
+            else { maj(); if (retablir) oui.disabled = false; }
+        }).catch(function(){ non.disabled = false; info.textContent = 'Erreur de connexion. Réessayez.'; maj(); if (retablir) oui.disabled = false; });
+    };
+}
+window.spCalAnnulOuvrir = spCalAnnulOuvrir;
 
 function spCalLoadCalendrierClub(pin) {
     var apiBase = CFG.apiBase || '/wp-json/spcal/v1';
@@ -1611,7 +1672,7 @@ function spCalLoadCalendrierClub(pin) {
             gCours.slice(0, 8).forEach(function(c) {
                 var today    = isToday(c.date);
                 var tomorrow = isTomorrow(c.date);
-                var cls   = today ? ' today' : (tomorrow ? ' tomorrow' : '');
+                var cls   = (today ? ' today' : (tomorrow ? ' tomorrow' : '')) + (c.annule ? ' annule' : '');
                 var badge = today
                     ? '<span class="spcal-cours-badge spcal-badge-today">Aujourd&#39;hui</span>'
                     : (tomorrow ? '<span class="spcal-cours-badge spcal-badge-tomorrow">Demain</span>' : '');

@@ -1163,6 +1163,49 @@ class SpCalPro_Notifications {
         return $this->envoyer_lot( $envois, 'Annulation de cours' );
     }
 
+    /**
+     * Cours rétabli après une annulation faite depuis l'application (04/12/2026) : un e-mail aux
+     * mêmes adhérents que l'annulation (SpCalPro_DB::get_eleves_concernes_creneau()).
+     */
+    public function send_retablissement_cours( array $item ) {
+        $nom_club = get_option( 'blogname', 'Club' );
+        $headers  = array( 'Content-Type: text/html; charset=UTF-8' );
+        $date_obj = ! empty( $item['date'] ) ? date_create( $item['date'] ) : null;
+        $date_fmt = $date_obj ? $date_obj->format( 'd/m/Y' ) : (string) ( $item['date'] ?? '' );
+        $horaire  = '';
+        if ( ! empty( $item['heure_debut'] ) ) {
+            $horaire = substr( $item['heure_debut'], 0, 5 );
+            if ( ! empty( $item['heure_fin'] ) ) $horaire .= ' – ' . substr( $item['heure_fin'], 0, 5 );
+        }
+        $envois = array();
+        $vus    = array();
+        foreach ( $this->db->get_eleves_concernes_creneau( $item ) as $el ) {
+            $dest = ! empty( $el->email_parent ) ? $el->email_parent : $el->email;
+            if ( ! $dest || ! is_email( $dest ) || isset( $vus[ $el->id ] ) ) continue;
+            $vus[ $el->id ] = true;
+            $body  = '<!DOCTYPE html><html><body style="font-family:sans-serif;background:#f8fafc;margin:0;padding:20px;">';
+            $body .= '<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;margin:0 auto;box-shadow:0 2px 8px rgba(0,0,0,.08);">';
+            $body .= '<tr><td style="background:#111;padding:24px 32px;">';
+            $body .= '<h1 style="margin:0;font-size:20px;color:#fff;">' . esc_html( $nom_club ) . '</h1>';
+            $body .= '<p style="margin:4px 0 0;font-size:13px;color:rgba(255,255,255,.5);">Information — Cours maintenu</p>';
+            $body .= '</td></tr><tr><td style="padding:32px;">';
+            $body .= '<p style="font-size:16px;margin:0 0 8px;">Bonjour <strong>' . esc_html( $el->prenom ) . '</strong>,</p>';
+            $body .= '<p style="color:#374151;margin:0 0 24px;">Bonne nouvelle&nbsp;: le cours annulé est finalement <strong>maintenu</strong>. Ne tenez pas compte du message d\'annulation.</p>';
+            $body .= '<div style="background:#f0fdf4;border-left:4px solid #22c55e;border-radius:8px;padding:14px 18px;margin-bottom:14px;">';
+            $body .= '<div style="font-size:16px;font-weight:600;color:#111;margin-bottom:4px;">✅ ' . esc_html( $item['titre'] ) . '</div>';
+            $body .= '<div style="font-size:13px;color:#6b7280;">📅 ' . esc_html( $date_fmt );
+            if ( $horaire ) $body .= '&nbsp; · &nbsp;🕐 ' . esc_html( $horaire );
+            $body .= '</div></div>';
+            $body .= '<p style="color:#6b7280;font-size:13px;margin-top:20px;">À bientôt sur le tatami&nbsp;! 🥋</p>';
+            $body .= '</td></tr>';
+            $body .= '<tr><td style="background:#f8fafc;padding:16px 32px;text-align:center;border-top:1px solid #e2e8f0;">';
+            $body .= '<p style="margin:0;font-size:12px;color:#94a3b8;">' . esc_html( $nom_club ) . ' · Gestion des cours</p>';
+            $body .= '</td></tr></table></body></html>';
+            $envois[] = array( $dest, '[' . $nom_club . '] Cours maintenu — ' . $item['titre'], $body, $headers );
+        }
+        return $this->envoyer_lot( $envois, 'Cours maintenu' );
+    }
+
     /* ══════════════════════════════════════════════════════════════════════
        NOTIFICATION ANNULATION PAR LOT (vacances scolaires, 05/10/2026)
        Un seul email par adhérent : ses cours annulés sur la période, puis ses

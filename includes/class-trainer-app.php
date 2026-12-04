@@ -15,6 +15,14 @@
  * entraîneur actif et désigner un remplaçant, depuis ce même écran. Chaque modification
  * est inscrite au journal des dispos (SpCalPro_DB::journaliser_dispo()).
  *
+ * Annulation d'un cours depuis l'application (04/12/2026, après une annulation de dernière minute
+ * sans ordinateur sous la main) : tout entraîneur ou membre du bureau actif, par son lien personnel
+ * (jamais par le PIN commun), annule un cours des 7 prochains jours, avec un motif. Même
+ * enregistrement que le calendrier admin (événement « annulation ») et même e-mail aux adhérents ;
+ * le bureau et les entraîneurs du jour reçoivent un e-mail qui dit qui a annulé. Une annulation
+ * faite depuis l'application peut y être rétablie (e-mail « cours maintenu ») ; celles du bureau
+ * (vacances, admin) ne se rétablissent que depuis l'ordinateur.
+ *
  * @package SP_Build
  */
 
@@ -100,6 +108,11 @@ class SP_Cal_Trainer_App {
 	}
 
 	public function register_rest(): void {
+		register_rest_route( 'spcal/v1', '/entraineur/annulation', [
+			'methods'             => 'POST',
+			'callback'            => [ $this, 'rest_annulation' ],
+			'permission_callback' => '__return_true', // contrôle par le jeton personnel (rest_annulation)
+		] );
 		register_rest_route( 'spcal/v1', '/entraineur/session', [
 			'methods'             => 'POST',
 			'callback'            => [ $this, 'rest_session' ],
@@ -212,6 +225,195 @@ class SP_Cal_Trainer_App {
 		$out = [];
 		foreach ( $this->db->get_trainers_entraineurs( true ) as $t ) $out[ intval( $t->id ) ] = $t;
 		return $out;
+	}
+
+	// ─── Annulation d'un cours depuis l'application (04/12/2026) ───────────────
+
+	/** Jours à venir (après aujourd'hui) où un cours peut être annulé depuis l'application. */
+	const ANNUL_JOURS = 7;
+	/** [ id de l'annulation => [ par, date ] ] : annulations faites depuis l'application, seules rétablissables ici. */
+	const OPT_ANNUL_APP = 'sp_cal_annul_app';
+
+	/** Entraîneur ou membre du bureau actif : seuls à pouvoir annuler (choix du 04/12/2026). */
+	private static function peut_annuler( object $t ): bool {
+		$roles = array_map( 'trim', explode( ',', (string) ( $t->roles ?? '' ) ) );
+		return (int) ( $t->actif ?? 0 ) === 1 && ( in_array( 'entraineur', $roles, true ) || in_array( 'bureau', $roles, true ) );
+	}
+
+	/** Annulation faite depuis l'application (donc rétablissable depuis l'application) ? */
+	public static function annulation_app( $annul_id ): bool {
+		$map = (array) get_option( self::OPT_ANNUL_APP, [] );
+		return $annul_id && isset( $map[ (int) $annul_id ] );
+	}
+
+	/** '' si l'occurrence peut être annulée depuis l'application, sinon la raison. */
+	public static function annulable( array $occ ): string {
+		if ( ! empty( $occ['annul_id'] ) ) return 'Ce cours est déjà annulé.';
+		$auj = current_time( 'Y-m-d' );
+		$max = gmdate( 'Y-m-d', strtotime( $auj . ' +' . self::ANNUL_JOURS . ' days' ) );
+		if ( $occ['date'] < $auj || $occ['date'] > $max ) return 'Depuis l\'application, on annule seulement les cours des ' . self::ANNUL_JOURS . ' prochains jours.';
+		$fin = substr( (string) ( $occ['heure_fin'] ?? '' ), 0, 5 );
+		if ( $occ['date'] === $auj && $fin !== '' && $fin <= current_time( 'H:i' ) ) return 'Ce cours est déjà terminé.';
+		return '';
+	}
+
+	/** Occurrence d'un créneau à une date, null si le créneau n'a pas cours ce jour-là. */
+	private function occurrence( int $slot_id, string $date ): ?array {
+		if ( ! $slot_id || ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) || ! strtotime( $date ) ) return null;
+		foreach ( $this->db->get_slot_occurrences( $date, $date ) as $occ ) {
+			if ( (int) $occ['slot_id'] === $slot_id && $occ['date'] === $date ) return $occ;
+		}
+		return null;
+	}
+
+	/** Adhérents prévenus par l'e-mail d'annulation (même règle que SpCalPro_Notifications::send_annulation_cours()). */
+	private function nb_adherents( array $occ ): int {
+		$n = 0;
+		foreach ( $this->db->get_eleves_concernes_creneau( $occ ) as $el ) {
+			$dest = ! empty( $el->email_parent ) ? $el->email_parent : $el->email;
+			if ( $dest && is_email( $dest ) ) $n++;
+		}
+		return $n;
+	}
+
+	/**
+	 * Équipe à prévenir : le bureau et les entraîneurs du jour (disponibles ce jour-là, ou remplaçants
+	 * désignés), sauf l'auteur. [ email => nom ].
+	 */
+	private function equipe( string $date, int $sauf ): array {
+		$du_jour = [];
+		foreach ( $this->db->get_dispos_for_date( $date ) as $tid => $d ) {
+			if ( (int) $d['disponible'] === 1 ) $du_jour[ (int) $tid ] = true;
+			elseif ( ! empty( $d['remplacant_id'] ) ) $du_jour[ (int) $d['remplacant_id'] ] = true;
+		}
+		$out = [];
+		foreach ( $this->db->get_trainers( true ) as $t ) {
+			$roles = array_map( 'trim', explode( ',', (string) ( $t->roles ?? '' ) ) );
+			$garde = in_array( 'bureau', $roles, true ) || ( isset( $du_jour[ (int) $t->id ] ) && in_array( 'entraineur', $roles, true ) );
+			if ( ! $garde || (int) $t->id === $sauf || empty( $t->email ) || ! is_email( $t->email ) ) continue;
+			$out[ strtolower( $t->email ) ] = $t->nom_public ?: $t->nom;
+		}
+		return $out;
+	}
+
+	/** Élément attendu par les e-mails aux adhérents (même forme que l'annulation admin, class-ajax.php). */
+	private static function item( array $occ, int $event_id, string $motif ): array {
+		return [
+			'event_id'             => $event_id,
+			'slot_id'              => (int) $occ['slot_id'],
+			'date'                 => $occ['date'],
+			'titre'                => $occ['titre'] ?: 'Cours',
+			'heure_debut'          => $occ['heure_debut'] ?? '',
+			'heure_fin'            => $occ['heure_fin'] ?? '',
+			'categorie'            => $occ['categorie'] ?? '',
+			'cours_discipline'     => $occ['cours_discipline'] ?? '',
+			'cours_age_categories' => $occ['cours_age_categories'] ?? '',
+			'motif'                => $motif,
+		];
+	}
+
+	private static function annul_reponse( bool $ok, string $message, array $plus = [], int $status = 200 ): WP_REST_Response {
+		return new WP_REST_Response( [ 'success' => $ok, 'message' => $message ] + $plus, $status );
+	}
+
+	/**
+	 * POST /entraineur/annulation { token, slot_id, date, etape, motif }
+	 * etape : apercu (nombre de personnes prévenues), annuler, retablir.
+	 */
+	public function rest_annulation( WP_REST_Request $req ) {
+		$me = $this->trainer_by_token( sanitize_text_field( (string) $req->get_param( 'token' ) ) );
+		if ( ! $me || ! self::peut_annuler( $me ) ) return self::annul_reponse( false, 'Lien invalide ou expiré.', [], 403 );
+		$etape = sanitize_key( (string) $req->get_param( 'etape' ) );
+		$occ   = $this->occurrence( (int) $req->get_param( 'slot_id' ), sanitize_text_field( (string) $req->get_param( 'date' ) ) );
+		if ( ! $occ ) return self::annul_reponse( false, 'Cours introuvable.' );
+		if ( $etape === 'retablir' ) return $this->retablir( $me, $occ );
+
+		$err = self::annulable( $occ );
+		if ( $err !== '' ) return self::annul_reponse( false, $err );
+		if ( $etape === 'apercu' ) {
+			return self::annul_reponse( true, '', [ 'adherents' => $this->nb_adherents( $occ ), 'equipe' => count( $this->equipe( $occ['date'], (int) $me->id ) ) ] );
+		}
+		if ( $etape !== 'annuler' ) return self::annul_reponse( false, 'Demande inconnue.' );
+
+		$motif = trim( sanitize_textarea_field( (string) $req->get_param( 'motif' ) ) );
+		if ( mb_strlen( $motif ) < 3 ) return self::annul_reponse( false, 'Indiquez le motif : il est envoyé aux adhérents.' );
+		$motif = mb_substr( $motif, 0, 500 );
+
+		global $wpdb;
+		$te = $this->db->table_events();
+		// Deux annulations en même temps (double appui, deux entraîneurs) : une seule compte.
+		if ( $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $te WHERE type='annulation' AND slot_id=%d AND date=%s", $occ['slot_id'], $occ['date'] ) ) ) {
+			return self::annul_reponse( false, 'Ce cours est déjà annulé.' );
+		}
+		$ok = $wpdb->insert( $te, [
+			'date'                 => $occ['date'],
+			'heure_debut'          => '',
+			'heure_fin'            => '',
+			'titre'                => 'Annulation',
+			'cours_discipline'     => '',
+			'cours_age_categories' => '',
+			'categorie'            => SpCalPro_DB::categorie_affichage( '', [] ),
+			'couleur'              => '#3B82F6',
+			'type'                 => 'annulation',
+			'niveau'               => 'departemental',
+			'description'          => $motif,
+			'slot_id'              => (int) $occ['slot_id'],
+		] );
+		if ( ! $ok ) return self::annul_reponse( false, 'Enregistrement impossible. Réessayez.' );
+		$id = (int) $wpdb->insert_id;
+
+		$map = array_filter( (array) get_option( self::OPT_ANNUL_APP, [] ), static function ( $a ) {
+			return ( $a['date'] ?? '' ) >= gmdate( 'Y-m-d', strtotime( current_time( 'Y-m-d' ) . ' -30 days' ) );
+		} );
+		$map[ $id ] = [ 'par' => (int) $me->id, 'date' => $occ['date'] ];
+		update_option( self::OPT_ANNUL_APP, $map, false );
+
+		$notif = new SpCalPro_Notifications( $this->db );
+		$sent  = $notif->send_annulation_cours( [ self::item( $occ, $id, $motif ) ] );
+		$eq    = $this->mail_equipe( true, $me, $occ, $motif, $sent );
+		return self::annul_reponse( true, 'Cours annulé. ' . $sent . ' adhérent(s) prévenu(s) par e-mail, ' . $eq . ' personne(s) de l\'équipe.', [ 'adherents' => $sent, 'equipe' => $eq ] );
+	}
+
+	private function retablir( object $me, array $occ ): WP_REST_Response {
+		$id = (int) ( $occ['annul_id'] ?? 0 );
+		if ( ! $id ) return self::annul_reponse( false, 'Ce cours n\'est pas annulé.' );
+		if ( ! self::annulation_app( $id ) ) return self::annul_reponse( false, 'Cette annulation a été faite depuis l\'ordinateur : elle se rétablit depuis le calendrier du site.' );
+		if ( $occ['date'] < current_time( 'Y-m-d' ) ) return self::annul_reponse( false, 'Ce cours est passé.' );
+
+		global $wpdb;
+		$te    = $this->db->table_events();
+		$motif = (string) $wpdb->get_var( $wpdb->prepare( "SELECT description FROM $te WHERE id=%d", $id ) );
+		if ( ! $wpdb->delete( $te, [ 'id' => $id, 'type' => 'annulation' ] ) ) return self::annul_reponse( false, 'Rétablissement impossible. Réessayez.' );
+		$map = (array) get_option( self::OPT_ANNUL_APP, [] );
+		unset( $map[ $id ] );
+		update_option( self::OPT_ANNUL_APP, $map, false );
+
+		$notif = new SpCalPro_Notifications( $this->db );
+		$sent  = $notif->send_retablissement_cours( self::item( $occ, $id, '' ) );
+		$eq    = $this->mail_equipe( false, $me, $occ, $motif, $sent );
+		return self::annul_reponse( true, 'Cours rétabli. ' . $sent . ' adhérent(s) prévenu(s) par e-mail, ' . $eq . ' personne(s) de l\'équipe.', [ 'adherents' => $sent, 'equipe' => $eq ] );
+	}
+
+	/** E-mail au bureau et aux entraîneurs du jour : qui a annulé (ou rétabli) quel cours. Renvoie le nombre d'envois. */
+	private function mail_equipe( bool $annule, object $me, array $occ, string $motif, int $adherents ): int {
+		$club    = get_option( 'blogname', 'Club' );
+		$jour    = date_i18n( 'l j/m/Y', strtotime( $occ['date'] ) );
+		$horaire = substr( (string) $occ['heure_debut'], 0, 5 ) . ( ! empty( $occ['heure_fin'] ) ? ' – ' . substr( (string) $occ['heure_fin'], 0, 5 ) : '' );
+		$auteur  = $me->nom_public ?: $me->nom;
+		$titre   = $occ['titre'] ?: 'Cours';
+		$sujet   = '[' . $club . '] ' . ( $annule ? '🚫 Cours annulé' : '✅ Cours rétabli' ) . ' — ' . $titre . ' · ' . $jour;
+		$corps   = "Bonjour,\n\n" . $auteur . ( $annule ? ' a annulé' : ' a rétabli' ) . " ce cours depuis l'application :\n\n"
+		         . "  Cours : " . $titre . "\n"
+		         . "  Date  : " . $jour . ( trim( $horaire ) !== '' ? ', ' . $horaire : '' ) . "\n"
+		         . ( $motif !== '' ? "  Motif" . ( $annule ? '' : ' de l\'annulation' ) . " : " . $motif . "\n" : '' )
+		         . "\n" . $adherents . ' adhérent(s) prévenu(s) par e-mail' . ( $annule ? '' : ' que le cours est maintenu' ) . ".\n\n"
+		         . ( $annule ? "En cas d'erreur, le cours se rétablit depuis l'application (Accueil) ; les adhérents sont alors prévenus.\n\n" : '' )
+		         . "-- \n" . $club . " (notification automatique)";
+		$n = 0;
+		foreach ( array_keys( $this->equipe( $occ['date'], (int) $me->id ) ) as $email ) {
+			if ( wp_mail( $email, $sujet, $corps ) ) $n++;
+		}
+		return $n;
 	}
 
 	// ─── Résolution d'un entraîneur depuis son token ───────────────────────────
