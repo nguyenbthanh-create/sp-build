@@ -69,13 +69,13 @@ class SpCalPro_DB {
         [ 'tiers' => '10e keup', 'plugin' => '10e blanche',       'cat' => 'Ado/adulte' ],
         [ 'tiers' => '9e keup',  'plugin' => '9e jaune',          'cat' => 'Ado/adulte' ],
         [ 'tiers' => '8e keup',  'plugin' => '8e jaune*',         'cat' => 'Ado/adulte' ],
-        [ 'tiers' => '7e keup',  'plugin' => '7e bleue',          'cat' => 'Ado/adulte' ],  // corrigé : bleue pas jaune**
+        [ 'tiers' => '7e keup',  'plugin' => '7e jaune**',        'cat' => 'Ado/adulte' ],  // grille FFTDA (04/12/2026)
         [ 'tiers' => '6e keup',  'plugin' => '6e bleue',          'cat' => 'Ado/adulte' ],
         [ 'tiers' => '5e keup',  'plugin' => '5e bleue*',         'cat' => 'Ado/adulte' ],
         [ 'tiers' => '4e keup',  'plugin' => '4e bleue**',        'cat' => 'Ado/adulte' ],
-        [ 'tiers' => '3e keup',  'plugin' => '3e rouge*',         'cat' => 'Ado/adulte' ],
-        [ 'tiers' => '2e keup',  'plugin' => '2e rouge**',        'cat' => 'Ado/adulte' ],  // corrigé : ** pas *
-        [ 'tiers' => '1e keup',  'plugin' => '1e rouge***',       'cat' => 'Ado/adulte' ],  // corrigé : *** pas **
+        [ 'tiers' => '3e keup',  'plugin' => '3e rouge',          'cat' => 'Ado/adulte' ],  // grille FFTDA, sans étoiles
+        [ 'tiers' => '2e keup',  'plugin' => '2e rouge',          'cat' => 'Ado/adulte' ],  // grille FFTDA, sans étoiles
+        [ 'tiers' => '1e keup',  'plugin' => '1e rouge',          'cat' => 'Ado/adulte' ],  // grille FFTDA, sans étoiles
         [ 'tiers' => '1e dan',   'plugin' => '1e Dan',            'cat' => 'Ado/adulte' ],
     ];
     public function table_comp_epreuves()           { return $this->table( 'comp_epreuves' ); }
@@ -706,6 +706,33 @@ class SpCalPro_DB {
                 }
             }
             update_option( 'sp_cal_rouge_sans_etoiles', $bilan, false );
+        }
+
+        // 04/12/2026 : grille FFTDA pour l'Ado-Adulte (TKD Parcours 1.26.0). Les adhérents gardent leur ceinture, leur numéro
+        // de keup change ; l'ancien 1er Rouge *** devient 1er keup. Chaînes exactes propres à l'Ado-Adulte (aucune n'existe
+        // dans la grille Enfant), converties en une passe (aucune chaîne d'arrivée n'est une chaîne de départ). Seuls le grade
+        // des fiches, les candidats des passages pas encore décidés et les adhésions en attente ; l'historique (examens passés,
+        // grade obtenu) garde ce qui a été obtenu ce jour-là. Une seule fois ; nombre de lignes gardé dans l'option.
+        if ( ! get_option( 'sp_cal_grille_fftda_ado' ) ) {
+            $conv = array( '7e bleue' => '6e bleue', '6e bleue*' => '5e bleue*', '5e bleue**' => '4e bleue**', '4e rouge' => '3e rouge',
+                '3e rouge*' => '2e rouge', '2e rouge**' => '1e rouge', '1e rouge***' => '1e rouge' );
+            $cibles = array(
+                array( $tel, 'grade', '' ),
+                array( $wpdb->prefix . 'sp_cal_passage_candidats', 'grade_actuel', "decision = ''" ),
+                array( $wpdb->prefix . 'sp_cal_passage_candidats', 'grade_vise', "decision = ''" ),
+                array( $wpdb->prefix . 'sp_adhesions_pending', 'ancien_grade', '' ),
+            );
+            $bilan = array( 'date' => current_time( 'mysql' ) );
+            foreach ( $cibles as $x ) {
+                list( $table, $col, $cond ) = $x;
+                if ( ! $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) ) continue;
+                if ( ! $wpdb->get_var( "SHOW COLUMNS FROM `$table` LIKE '$col'" ) ) continue;
+                foreach ( $conv as $ancien => $nouveau ) {
+                    $n = $wpdb->query( $wpdb->prepare( "UPDATE `$table` SET `$col` = %s WHERE `$col` = %s" . ( $cond ? " AND $cond" : '' ), $nouveau, $ancien ) );
+                    if ( $n ) $bilan[ $table . '.' . $col . ' ' . $ancien ] = $n;
+                }
+            }
+            update_option( 'sp_cal_grille_fftda_ado', $bilan, false );
         }
     }
 
