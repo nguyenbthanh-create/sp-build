@@ -648,6 +648,8 @@ class SP_Cal_Trainer_App {
 			.sda-cell.sda-selected { border-color: #f59e0b; }
 			.sda-cell-count { font-size: 8px; font-weight: 400; color: #64748b; margin-top: 1px; }
 			.sda-panel { background: #fff; border: 1px solid #e2e8f0; border-top: none; border-radius: 0 0 12px 12px; padding: 16px; }
+			@keyframes sda-flash { 0%, 100% { background: transparent; } 30% { background: rgba(245, 158, 11, .35); } }
+			.sda-panel-date.sda-flash { animation: sda-flash 1.1s ease-out; border-radius: 6px; }
 			.sda-panel-date { font-size: 14px; font-weight: 700; margin-bottom: 10px; text-transform: capitalize; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 			.sda-close { flex-shrink: 0; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 20px; font-size: 14px; font-weight: 700; color: #111827; cursor: pointer; padding: 7px 14px; text-transform: none; font-family: inherit; }
 			.sda-team-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; }
@@ -870,6 +872,7 @@ class SP_Cal_Trainer_App {
 						state.selected = this.getAttribute('data-date');
 						renderGrid();
 						renderPanel();
+						montrerJour();
 					});
 					grid.appendChild(cell);
 				}
@@ -911,6 +914,18 @@ class SP_Cal_Trainer_App {
 				var q = j.quand ? new Date(j.quand.replace(' ', 'T')) : null;
 				var quand = q && !isNaN(q) ? ' le ' + q.toLocaleDateString('fr-FR', { day: 'numeric', month: 'numeric' }) + ' à ' + q.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
 				return '<p class="sda-trace">✎ Modifié par ' + esc(j.par) + (j.source === 'admin' ? ' (calendrier admin)' : '') + quand + '</p>';
+			}
+
+			// 04/12/2026 : le détail du jour s'affiche sous le calendrier ; sur téléphone il était hors de l'écran
+			// et rien ne semblait se passer. On y descend (le moins possible : « nearest », la page de l'application
+			// qui contient ce cadre défile aussi) et la date clignote une fois. Pas de fenêtre par-dessus (iPhone).
+			function montrerJour() {
+				var panel = document.getElementById('sda-panel');
+				if (!panel) return;
+				var calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+				try { panel.scrollIntoView({ block: 'nearest', behavior: calme ? 'auto' : 'smooth' }); } catch (e) { panel.scrollIntoView(false); }
+				var d = panel.querySelector('.sda-panel-date');
+				if (d && !calme) { d.classList.remove('sda-flash'); void d.offsetWidth; d.classList.add('sda-flash'); }
 			}
 
 			function renderPanel() {
