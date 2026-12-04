@@ -63,8 +63,8 @@ class SpCalPro_DB {
         [ 'tiers' => '5e keup',  'plugin' => '5e bleue*',         'cat' => 'Enfant' ],
         [ 'tiers' => '4e keup',  'plugin' => '4e bleue**',        'cat' => 'Enfant' ],
         [ 'tiers' => '3e keup',  'plugin' => '3e rouge',          'cat' => 'Enfant' ],
-        [ 'tiers' => '2e keup',  'plugin' => '2e rouge*',         'cat' => 'Enfant' ],  // Enfant : 2e rouge*
-        [ 'tiers' => '1e keup',  'plugin' => '1e rouge**',        'cat' => 'Enfant' ],  // Enfant : 1e rouge**
+        [ 'tiers' => '2e keup',  'plugin' => '2e rouge',          'cat' => 'Enfant' ],  // Enfant : 2e rouge (plus d'étoiles, 04/12/2026)
+        [ 'tiers' => '1e keup',  'plugin' => '1e rouge',          'cat' => 'Enfant' ],  // Enfant : 1e rouge (plus d'étoiles, 04/12/2026)
         [ 'tiers' => 'poom',     'plugin' => 'POOM',              'cat' => 'Enfant' ],
         [ 'tiers' => '10e keup', 'plugin' => '10e blanche',       'cat' => 'Ado/adulte' ],
         [ 'tiers' => '9e keup',  'plugin' => '9e jaune',          'cat' => 'Ado/adulte' ],
@@ -680,6 +680,32 @@ class SpCalPro_DB {
                 $ages = array_values( array_unique( array_map( static function ( $a ) { return $a === 'Adulte' ? 'Ado/adulte' : $a; }, $ages ) ) );
                 $wpdb->update( $table_ages, array( 'cours_age_categories' => implode( ',', $ages ) ), array( 'id' => $l->id ) );
             }
+        }
+
+        // 04/12/2026 : plus d'étoiles à partir de la ceinture rouge (TKD Parcours 1.25.0). Grades Enfant « 2e rouge* » et
+        // « 1e rouge** » → « 2e rouge » et « 1e rouge » (chaînes exactes : les rouges Ado-Adulte « 2e rouge** », « 1e rouge*** »
+        // ne sont pas touchées). Une seule fois ; nombre de lignes converties gardé dans l'option.
+        if ( ! get_option( 'sp_cal_rouge_sans_etoiles' ) ) {
+            $p = $wpdb->prefix . 'sp_cal_';
+            $cols = array(
+                $tel                                   => array( 'grade' ),
+                $this->table_exam_passages()           => array( 'nouveau_grade' ),
+                $this->table_exam_grade_progression()  => array( 'grade_actuel', 'grade_suivant' ),
+                $p . 'passage_candidats'                => array( 'grade_actuel', 'grade_vise', 'grade_obtenu' ),
+                $wpdb->prefix . 'sp_adhesions_pending'  => array( 'ancien_grade' ),
+            );
+            $bilan = array( 'date' => current_time( 'mysql' ) );
+            foreach ( $cols as $table => $liste ) {
+                if ( ! $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) ) continue;
+                foreach ( $liste as $col ) {
+                    if ( ! $wpdb->get_var( "SHOW COLUMNS FROM `$table` LIKE '$col'" ) ) continue;
+                    foreach ( array( '2e rouge*' => '2e rouge', '1e rouge**' => '1e rouge' ) as $ancien => $nouveau ) {
+                        $n = $wpdb->query( $wpdb->prepare( "UPDATE `$table` SET `$col` = %s WHERE `$col` = %s", $nouveau, $ancien ) );
+                        if ( $n ) $bilan[ $table . '.' . $col . ' ' . $ancien ] = $n;
+                    }
+                }
+            }
+            update_option( 'sp_cal_rouge_sans_etoiles', $bilan, false );
         }
     }
 
