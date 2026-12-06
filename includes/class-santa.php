@@ -17,6 +17,7 @@
  * - Réglage « espace » : le bouton d'inscription apparaît dans l'espace de l'adhérent dès son ajout à la
  *   liste, sans attendre l'e-mail d'invitation.
  * - Désistement après l'envoi : on change le moins de tirages possible (une personne, au pire deux).
+ * - Inscription après l'envoi (06/12/2026) : la personne entre dans un groupe, un seul tirage change.
  * - Les tirages, idées de cadeau et accords s'effacent PURGE_JOURS jours après l'échange.
  *
  * @package SP_Build
@@ -256,6 +257,22 @@ class SP_Cal_Santa {
 		return null;
 	}
 
+	/**
+	 * Inscription de $x après l'envoi : une personne A du groupe lui offre désormais, et $x offre à
+	 * l'ancien destinataire de A. Un seul tirage déjà envoyé change (celui de A).
+	 *
+	 * @param array<int,int> $tirage [ donneur => destinataire ] du groupe, sans $x
+	 * @return array<int,int>|null [ A => $x, $x => ancien destinataire de A ], null si aucun A possible
+	 */
+	public static function inserer( array $tirage, int $x, array $interdits ): ?array {
+		if ( isset( $tirage[ $x ] ) || in_array( $x, $tirage, true ) || count( $tirage ) < 2 ) return null;
+		foreach ( self::melanger( array_keys( $tirage ) ) as $a ) {
+			$b = $tirage[ $a ];
+			if ( empty( $interdits[ $a ][ $x ] ) && empty( $interdits[ $x ][ $b ] ) ) return [ $a => $x, $x => $b ];
+		}
+		return null;
+	}
+
 	/** Chacun des $ids donne une fois et reçoit une fois, dans la même liste. */
 	public static function tirage_coherent( array $tirage, array $ids ): bool {
 		$d = array_keys( $tirage );
@@ -345,6 +362,7 @@ class SP_Cal_Santa {
 			$r->tri    = 'zzz';
 			$r->email  = '';
 			$r->mineur = false;
+			$r->sans_age = false;
 			return;
 		}
 		if ( $r->type === 'trainer' ) {
@@ -353,13 +371,15 @@ class SP_Cal_Santa {
 			$r->tri    = $r->nom;
 			$r->email  = strtolower( trim( (string) ( $f->email ?? '' ) ) );
 			$r->mineur = false;
+			$r->sans_age = false;
 		} else {
 			$r->nom    = trim( $f->prenom . ' ' . mb_strtoupper( (string) $f->nom ) );
 			$r->prenom = (string) $f->prenom;
 			$r->tri    = $f->nom . ' ' . $f->prenom;
 			$r->email  = SpCalPro_DB::cle_famille( $f );
-			$age       = self::age( $f, (string) current_time( 'Y-m-d' ) );
-			$r->mineur = $age === null || $age < 18;
+			$age        = self::age( $f, (string) current_time( 'Y-m-d' ) );
+			$r->mineur  = $age === null || $age < 18;
+			$r->sans_age = $age === null;
 		}
 		if ( ! is_email( $r->email ) ) $r->email = '';
 	}
@@ -486,12 +506,12 @@ class SP_Cal_Santa {
 	}
 
 	/** Résultat : un message par participant, avec le lien vers sa carte. @return array|null */
-	private static function mail_resultat( object $s, object $p, bool $change = false ): ?array {
+	private static function mail_resultat( object $s, object $p, bool $change = false, string $raison = 'd\'un désistement' ): ?array {
 		if ( $p->email === '' ) return null;
 		$club  = wp_specialchars_decode( get_option( 'blogname', 'Club' ), ENT_QUOTES );
 		$corps = "Bonjour,\n\n"
 			. ( $change
-				? "À la suite d'un désistement, le tirage de {$p->prenom} pour le {$s->titre} a changé. L'ancien ne compte plus.\n"
+				? "À la suite {$raison}, le tirage de {$p->prenom} pour le {$s->titre} a changé. L'ancien ne compte plus.\n"
 				: "Le tirage de {$p->prenom} pour le {$s->titre} est prêt !\n" )
 			. "Ouvrez la carte, à l'abri des regards :\n\n➜ " . self::lien( $p ) . "\n\n"
 			. ( $s->budget !== '' ? 'Budget : ' . $s->budget . "\n" : '' )
@@ -550,6 +570,7 @@ class SP_Cal_Santa {
 			'tirer'     => [ 'ouvert', 'tire' ],
 			'envoyer'   => [ 'tire' ],
 			'desister'  => [ 'envoye' ],
+			'ajouter'   => [ 'envoye' ],
 			'renvoyer'  => [ 'envoye' ],
 			'secours'   => [ 'envoye' ],
 			'clore'     => [ 'envoye' ],
@@ -820,6 +841,43 @@ class SP_Cal_Santa {
 		$this->retour( $s->id, 'Désistement enregistré, ' . count( $change ) . ' tirage(s) changé(s). ' . self::bilan( $r ), ! $r['echecs'] );
 	}
 
+	/**
+	 * Inscription après l'envoi (oubli, accord parental manquant…) : la personne entre dans un groupe
+	 * en ne changeant qu'un tirage. Sa famille (même adresse) n'est jamais tirée dans un sens ou l'autre.
+	 */
+	private function act_ajouter( object $s ): void {
+		global $wpdb;
+		$parts = $this->participants( $s->id );
+		$x     = $parts[ (int) ( $_POST['n'] ?? 0 ) ] ?? null;
+		if ( ! $x || $x->reponse === 'oui' || ! $x->actif ) $this->retour( $s->id, 'Choisissez une personne de la liste, non inscrite et active.', false );
+		if ( $x->mineur && $x->accord === '' && empty( $_POST['accord'] ) ) $this->retour( $s->id, $x->nom . ' est mineur(e) (ou sans date de naissance) : cochez « J\'ai l\'accord d\'un parent ».', false );
+		$groupe = self::texte( 'groupe', 60 );
+		$tirage = [];
+		foreach ( $parts as $p ) if ( $p->reponse === 'oui' && $p->groupe === $groupe ) $tirage[ $p->id ] = $p->tire_id;
+		if ( count( $tirage ) < 2 ) $this->retour( $s->id, 'Groupe introuvable.', false );
+		$int = self::interdits( $s->regles );
+		if ( $x->email !== '' ) {
+			foreach ( $tirage as $i => $t ) {
+				if ( $parts[ $i ]->email === $x->email ) $int[ $x->id ][ $i ] = $int[ $i ][ $x->id ] = true;
+			}
+		}
+		$change = self::inserer( $tirage, $x->id, $int );
+		if ( $change === null ) $this->retour( $s->id, 'Aucune place possible dans « ' . self::nom_groupe( $groupe ) . ' » avec les interdictions.', false );
+		$d = [ 'reponse' => 'oui', 'groupe' => $groupe, 'repondu_le' => self::maintenant(), 'envoye_le' => self::maintenant() ];
+		if ( $x->mineur && $x->accord === '' ) $d += [ 'accord' => 'Reçu par le bureau', 'accord_le' => self::maintenant() ];
+		$wpdb->update( self::t_p(), $d, [ 'id' => $x->id ] );
+		$lot = [];
+		foreach ( $change as $a => $b ) {
+			$wpdb->update( self::t_p(), [ 'tire_id' => $b, 'vu_le' => null ], [ 'id' => $a ] );
+			$m = $a === $x->id ? self::mail_resultat( $s, $x ) : self::mail_resultat( $s, $parts[ $a ], true, 'd\'une nouvelle inscription' );
+			if ( $m ) $lot[] = $m;
+		}
+		$r = SP_Cal_Mail_Queue::envoyer_lot( $lot, 'Santa secret : inscription tardive' );
+		$this->journaliser( $s->id, 'Inscription après l\'envoi de ' . $x->nom . ' dans « ' . self::nom_groupe( $groupe ) . ' » (1 tirage changé)' );
+		$this->retour( $s->id, $x->nom . ' est inscrit(e) ; une personne du groupe a un nouveau tirage. ' . self::bilan( $r )
+			. ( $x->email === '' ? ' Pas d\'adresse e-mail : sa carte est dans son espace.' : '' ), ! $r['echecs'] );
+	}
+
 	private function act_renvoyer( object $s ): void {
 		$p = $this->participant_poste( $s, $this->participants( $s->id ) );
 		$m = self::mail_resultat( $s, $p );
@@ -939,6 +997,7 @@ class SP_Cal_Santa {
 			$this->script();
 		} elseif ( $s->statut === 'envoye' ) {
 			$this->render_suivi( $s, $oui );
+			$this->render_ajouter( $s, $parts, $oui );
 		}
 		$this->render_journal( $s );
 		self::bouton( $s->id, 'supprimer', 'Supprimer ce Santa', 'button button-link-delete', 'Supprimer définitivement ce Santa, ses participants et ses tirages ?' );
@@ -1070,7 +1129,7 @@ class SP_Cal_Santa {
 		foreach ( $parts as $p ) {
 			echo '<tr data-cle="' . esc_attr( $p->groupe ) . '"><td><input type="checkbox" name="p[]" value="' . (int) $p->id . '"></td><td>' . esc_html( $p->nom ) . ( $p->actif ? '' : ' <em>(inactif)</em>' ) . ( $p->type === 'trainer' ? ' <small>encadrement</small>' : '' ) . '</td>'
 				. '<td>' . esc_html( self::REPONSES[ $p->reponse ] ?? '' ) . '</td><td>' . esc_html( $p->groupe ) . '</td>'
-				. '<td>' . ( $p->mineur ? ( $p->accord !== '' ? '✅ ' . esc_html( $p->accord ) : '—' ) : 'adulte' ) . '</td>'
+				. '<td>' . ( $p->mineur ? ( $p->accord !== '' ? '✅ ' . esc_html( $p->accord ) : '—' ) . ( $p->sans_age ? ' <small style="color:#92400e">(pas de date de naissance)</small>' : '' ) : 'adulte' ) . '</td>'
 				. '<td>' . ( $p->email === '' ? 'manquant' : ( $p->invite_le ? 'invité le ' . esc_html( self::fr( $p->invite_le, false ) ) : 'pas encore invité' ) ) . '</td></tr>';
 		}
 		echo '</tbody></table></div><p><strong>Avec les personnes cochées :</strong></p>';
@@ -1136,6 +1195,28 @@ class SP_Cal_Santa {
 		echo '</tbody></table><p>';
 		self::bouton( $s->id, 'clore', 'Terminer et effacer les tirages', 'button', 'Effacer tous les tirages et idées de cadeau ?' );
 		echo '</p></div>';
+	}
+
+	/** Inscription après l'envoi : une personne de la liste, non inscrite, dans un groupe existant. */
+	private function render_ajouter( object $s, array $parts, array $oui ): void {
+		$qui     = array_filter( $parts, static function ( $p ) { return $p->reponse !== 'oui' && $p->actif; } );
+		$groupes = array_count_values( array_map( static function ( $p ) { return $p->groupe; }, $oui ) );
+		ksort( $groupes );
+		echo '<div class="box"><h2>Inscrire après l\'envoi</h2>';
+		if ( ! $qui ) {
+			echo '<p>Toutes les personnes de la liste sont inscrites.</p></div>';
+			return;
+		}
+		echo '<p>Pour une personne qui voulait participer mais dont l\'inscription n\'a pas été enregistrée. Elle prend place dans le groupe choisi : <strong>une seule personne de ce groupe change de tirage</strong> et reçoit un e-mail « nouveau tirage » (si elle a déjà acheté son cadeau, il faudra s\'arranger avec elle). Sa famille (même adresse) n\'est jamais tirée.</p>';
+		self::debut_form( $s->id, 'ajouter' );
+		echo '<div class="barre"><select name="n" required><option value="">Personne…</option>';
+		foreach ( $qui as $p ) {
+			echo '<option value="' . (int) $p->id . '">' . esc_html( $p->nom . ' (' . ( self::REPONSES[ $p->reponse ] ?? '' ) . ( $p->mineur ? ', mineur' . ( $p->sans_age ? ' ou sans date de naissance' : '' ) : '' ) . ')' ) . '</option>';
+		}
+		echo '</select><select name="groupe">';
+		foreach ( $groupes as $g => $n ) echo '<option value="' . esc_attr( (string) $g ) . '">' . esc_html( self::nom_groupe( (string) $g ) . ' (' . $n . ')' ) . '</option>';
+		echo '</select><label><input type="checkbox" name="accord" value="1"> J\'ai l\'accord d\'un parent (mineur)</label>';
+		echo '<button class="button button-primary" onclick="return confirm(' . esc_attr( wp_json_encode( 'Inscrire cette personne ? Une personne du groupe recevra un nouveau tirage par e-mail.' ) ) . ')">Inscrire et tirer</button></div></form></div>';
 	}
 
 	private function render_journal( object $s ): void {
@@ -1237,11 +1318,12 @@ class SP_Cal_Santa {
 			'oui'    => 'C\'est noté, tu participes !',
 			'non'    => 'C\'est noté, tu ne participes pas.',
 			'envies' => 'Tes idées de cadeau sont enregistrées.',
-			'accord' => 'Il manque l\'accord d\'un parent : coche la case et indique son nom.',
-			'ferme'  => 'Ce n\'est plus possible pour le moment.',
+			'accord' => '⚠️ Inscription NON enregistrée : il manque l\'accord d\'un parent (case à cocher ET nom du parent).',
+			'ferme'  => '⚠️ Ce n\'est plus possible pour le moment.',
 		];
-		$m    = $msgs[ sanitize_key( $_GET['santa_msg'] ?? '' ) ] ?? '';
-		$html = $m !== '' ? '<p class="msg">' . esc_html( $m ) . '</p>' : '';
+		$cle  = sanitize_key( $_GET['santa_msg'] ?? '' );
+		$m    = $msgs[ $cle ] ?? '';
+		$html = $m !== '' ? '<p class="msg' . ( in_array( $cle, [ 'accord', 'ferme' ], true ) ? ' err' : '' ) . '">' . esc_html( $m ) . '</p>' : '';
 		$html .= '<p class="bonjour">Bonjour <strong>' . esc_html( $p->prenom ) . '</strong> !</p>';
 		if ( trim( (string) $s->message ) !== '' ) $html .= '<p>' . nl2br( esc_html( $s->message ) ) . '</p>';
 		$infos = [];
@@ -1254,13 +1336,25 @@ class SP_Cal_Santa {
 		$envies = '<label>Mes idées de cadeau (facultatif, lues par la personne qui m\'a tiré)<textarea name="envies" rows="3" maxlength="' . self::MAX_ENVIES . '" placeholder="Trois idées au plus">' . esc_textarea( (string) $p->envies ) . '</textarea></label>';
 
 		if ( self::inscriptions_ouvertes( $s ) ) {
-			$html .= '<p>Réponds avant le <strong>' . esc_html( self::fr( $s->limite ) ) . '</strong>.'
-				. ( $p->reponse !== 'invite' ? ' Ta réponse : <strong>' . esc_html( self::REPONSES[ $p->reponse ] ) . '</strong>. Tu peux la changer.' : '' ) . '</p><form method="post">' . $envies;
-			if ( $p->mineur ) {
-				$html .= '<label class="case"><input type="checkbox" name="accord" value="1"' . checked( $p->accord !== '', true, false ) . '> Je suis le parent ou responsable légal de ' . esc_html( $p->prenom ) . ' et j\'accepte sa participation.</label>'
-					. '<label>Nom et prénom du parent<input name="accord_nom" maxlength="100" value="' . esc_attr( $p->accord ) . '"></label>';
+			$limite = esc_html( self::fr( $s->limite ) );
+			if ( $p->reponse === 'oui' ) {
+				$html .= '<p class="statut ok">✅ <strong>Tu participes !</strong> Rien d\'autre à faire : le tirage arrivera après le ' . $limite . '.</p>'
+					. '<p class="petit">Tu peux encore modifier tes idées de cadeau ou te désinscrire avant cette date.</p>';
+			} elseif ( $p->reponse === 'non' ) {
+				$html .= '<p class="statut">Tu as répondu que tu ne participes pas. Tu peux changer d\'avis jusqu\'au ' . $limite . '.</p>';
+			} else {
+				$html .= '<p class="statut attente">⏳ <strong>Pas encore inscrit(e).</strong> Réponds avant le ' . $limite . '.</p>';
 			}
-			return $html . '<button name="faire" value="oui">🎅 Je participe</button><button class="non" name="faire" value="non">Je ne participe pas</button></form>';
+			$html .= '<form method="post">' . $envies;
+			if ( $p->mineur ) {
+				// Champs obligatoires dans le navigateur ; « Je ne participe pas » passe sans eux (formnovalidate).
+				$html .= '<div class="accord"><strong>Accord d\'un parent obligatoire</strong>'
+					. ( ! empty( $p->sans_age ) ? '<br><small>Pas de date de naissance sur la fiche : l\'accord est demandé par précaution.</small>' : '' )
+					. '<label class="case"><input type="checkbox" name="accord" value="1" required' . checked( $p->accord !== '', true, false ) . '> Je suis le parent ou responsable légal de ' . esc_html( $p->prenom ) . ' et j\'accepte sa participation.</label>'
+					. '<label>Nom et prénom du parent<input name="accord_nom" maxlength="100" required value="' . esc_attr( $p->accord ) . '"></label></div>';
+			}
+			return $html . '<button name="faire" value="oui">' . ( $p->reponse === 'oui' ? 'Enregistrer' : '🎅 Je participe' ) . '</button>'
+				. ( $p->reponse !== 'non' ? '<button class="non" name="faire" value="non" formnovalidate>' . ( $p->reponse === 'oui' ? 'Me désinscrire' : 'Je ne participe pas' ) . '</button>' : '' ) . '</form>';
 		}
 		if ( $p->reponse !== 'oui' ) return $html . '<p>Les inscriptions sont closes et tu ne participes pas cette fois-ci.</p>';
 		if ( $s->statut === 'envoye' ) {
@@ -1281,6 +1375,8 @@ class SP_Cal_Santa {
 main{max-width:520px;margin:0 auto;padding:24px 16px 48px}h1{color:#fff;text-align:center;font-size:26px}
 .boite{background:#fff;border-radius:16px;padding:20px;box-shadow:0 8px 30px rgba(0,0,0,.3)}.bonjour{font-size:18px;margin-top:0}
 .infos{background:#fef2f2;border-radius:10px;padding:10px 14px}.msg{background:#dcfce7;border-radius:10px;padding:10px 14px;font-weight:600}
+.msg.err{background:#fee2e2;color:#991b1b;border:2px solid #dc2626}.statut{background:#f3f4f6;border-radius:10px;padding:12px 14px}.statut.ok{background:#dcfce7;color:#166534;font-size:17px}.statut.attente{background:#fef3c7;color:#92400e}
+.petit{font-size:14px;color:#4b5563}.accord{border:2px solid #f59e0b;background:#fffbeb;border-radius:10px;padding:10px 14px;margin:14px 0}.accord label{margin:10px 0 0}
 label{display:block;margin:14px 0;font-weight:600;font-size:14px}textarea,input:not([type=checkbox]){width:100%;font:inherit;font-weight:400;padding:10px;border:1px solid #9ca3af;border-radius:8px;margin-top:4px}
 .case{font-weight:400}.case input{margin-right:6px}button{width:100%;padding:14px;border:0;border-radius:10px;background:#b91c1c;color:#fff;font:inherit;font-weight:700;margin-top:8px;cursor:pointer}button.non{background:#e5e7eb;color:#374151}
 .carte{perspective:1000px;height:260px;margin:16px 0;cursor:pointer}.int{position:relative;height:100%;transition:transform .8s;transform-style:preserve-3d}.carte.vue .int{transform:rotateY(180deg)}
