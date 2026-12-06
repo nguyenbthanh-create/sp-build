@@ -1000,13 +1000,15 @@ class SP_Admin_Adhesions {
 
 
 	private function send_token_or_welcome( object $row, int $member_id ): void {
-		// Intégration SP_Token si disponible
-		if ( class_exists( 'SP_Token' ) && method_exists( 'SP_Token', 'generate_and_send' ) ) {
-			SP_Token::generate_and_send( $member_id, $row->email );
+		// Lien personnel (espace membre / famille), à l'adresse de la fiche : email du parent, sinon
+		// celui de l'adhérent. Jusqu'au 06/12/2026 ce code cherchait une classe « SP_Token » qui
+		// n'existe pas (la vraie est SpCalPro_Token) : seul le mail de bienvenue ci-dessous partait.
+		$token = class_exists( 'SpCalPro_Token' ) ? SpCalPro_Token::instance() : null;
+		if ( $token && $token->generate_and_send( $member_id ) ) {
 			return;
 		}
 
-		// Fallback : email de bienvenue simple
+		// Repli (aucune adresse valide sur la fiche, ou envoi refusé) : email de bienvenue simple
 		$club    = get_bloginfo( 'name' );
 		$subject = "[{$club}] Votre adhésion est validée !";
 		$body    = "Bonjour {$row->prenom},\n\n"

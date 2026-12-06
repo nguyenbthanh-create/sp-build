@@ -10,8 +10,16 @@ class SpCalPro_Token {
     /** Adresses déjà servies pendant cette requête : un envoi groupé ne fait qu'un mail par famille. */
     private $familles_envoyees = array();
 
+    /** Instance créée par SpCalPro, pour les modules singletons qui ne la reçoivent pas (validation des adhésions). */
+    private static $instance = null;
+
+    public static function instance() {
+        return self::$instance;
+    }
+
     public function __construct( SpCalPro_DB $db ) {
         $this->db = $db;
+        self::$instance = $this;
         add_action( 'wp_ajax_sp_cal_revoke_token', array( $this, 'revoke_token_ajax' ) );
         add_shortcode( 'sp_cal_fiche_membre', array( $this, 'render_public_fiche' ) );
         add_action( 'wp_enqueue_scripts', array( $this, 'enqueue' ) );
