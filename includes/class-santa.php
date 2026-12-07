@@ -18,6 +18,8 @@
  *   liste, sans attendre l'e-mail d'invitation.
  * - Désistement après l'envoi : on change le moins de tirages possible (une personne, au pire deux).
  * - Inscription après l'envoi (06/12/2026) : la personne entre dans un groupe, un seul tirage change.
+ * - Inscription tardive ou désistement (07/12/2026) : le tirage changé est pris d'abord chez quelqu'un
+ *   qui n'a pas encore ouvert sa carte (pas d'e-mail, rien ne se voit) ; sinon chez n'importe qui.
  * - Les tirages, idées de cadeau et accords s'effacent PURGE_JOURS jours après l'échange.
  *
  * @package SP_Build
@@ -238,17 +240,21 @@ class SP_Cal_Santa {
 	 * Désistement de $x après le tirage : celui qui devait lui offrir reprend son destinataire ; si
 	 * c'est interdit (ou si c'est lui-même), un échange avec une seule autre personne.
 	 *
-	 * @param array<int,int> $tirage [ donneur => destinataire ] du groupe, $x compris
+	 * L'autre personne de l'échange est prise d'abord parmi celles qui n'ont pas encore ouvert leur
+	 * carte (le changement ne se voit pas), puis, si c'est bloquant, parmi toutes.
+	 *
+	 * @param array<int,int>  $tirage [ donneur => destinataire ] du groupe, $x compris
+	 * @param array<int,bool> $vus    [ id => true ] participants ayant déjà ouvert leur carte
 	 * @return array<int,int>|null tirages à changer, null si aucun arrangement simple
 	 */
-	public static function remplacer( array $tirage, int $x, array $interdits ): ?array {
+	public static function remplacer( array $tirage, int $x, array $interdits, array $vus = [] ): ?array {
 		if ( ! isset( $tirage[ $x ] ) ) return null;
 		$r = $tirage[ $x ];
 		$g = array_search( $x, $tirage, true );
 		if ( $g === false ) return null;
 		if ( $g !== $r && empty( $interdits[ $g ][ $r ] ) ) return [ $g => $r ];
 		$autres = array_diff_key( $tirage, [ $x => 0, $g => 0 ] );
-		foreach ( self::melanger( array_keys( $autres ) ) as $a ) {
+		foreach ( self::pas_vus_d_abord( array_keys( $autres ), $vus ) as $a ) {
 			$b = $autres[ $a ];
 			if ( $b !== $g && $a !== $r && empty( $interdits[ $g ][ $b ] ) && empty( $interdits[ $a ][ $r ] ) ) {
 				return [ $g => $b, $a => $r ];
@@ -259,18 +265,26 @@ class SP_Cal_Santa {
 
 	/**
 	 * Inscription de $x après l'envoi : une personne A du groupe lui offre désormais, et $x offre à
-	 * l'ancien destinataire de A. Un seul tirage déjà envoyé change (celui de A).
+	 * l'ancien destinataire de A. Un seul tirage déjà envoyé change (celui de A). A est pris d'abord
+	 * parmi ceux qui n'ont pas encore ouvert leur carte, puis, si c'est bloquant, parmi tous.
 	 *
-	 * @param array<int,int> $tirage [ donneur => destinataire ] du groupe, sans $x
+	 * @param array<int,int>  $tirage [ donneur => destinataire ] du groupe, sans $x
+	 * @param array<int,bool> $vus    [ id => true ] participants ayant déjà ouvert leur carte
 	 * @return array<int,int>|null [ A => $x, $x => ancien destinataire de A ], null si aucun A possible
 	 */
-	public static function inserer( array $tirage, int $x, array $interdits ): ?array {
+	public static function inserer( array $tirage, int $x, array $interdits, array $vus = [] ): ?array {
 		if ( isset( $tirage[ $x ] ) || in_array( $x, $tirage, true ) || count( $tirage ) < 2 ) return null;
-		foreach ( self::melanger( array_keys( $tirage ) ) as $a ) {
+		foreach ( self::pas_vus_d_abord( array_keys( $tirage ), $vus ) as $a ) {
 			$b = $tirage[ $a ];
 			if ( empty( $interdits[ $a ][ $x ] ) && empty( $interdits[ $x ][ $b ] ) ) return [ $a => $x, $x => $b ];
 		}
 		return null;
+	}
+
+	/** Les ids mélangés, ceux qui n'ont pas encore ouvert leur carte en premier. */
+	public static function pas_vus_d_abord( array $ids, array $vus ): array {
+		$pas_vus = array_values( array_filter( $ids, static function ( $i ) use ( $vus ) { return empty( $vus[ $i ] ); } ) );
+		return array_merge( self::melanger( $pas_vus ), self::melanger( array_values( array_diff( $ids, $pas_vus ) ) ) );
 	}
 
 	/** Chacun des $ids donne une fois et reçoit une fois, dans la même liste. */
@@ -424,6 +438,17 @@ class SP_Cal_Santa {
 		}
 		if ( count( $groupes ) > 1 && isset( $groupes[''] ) ) $alertes[] = count( $groupes[''] ) . ' participant(s) sans groupe seront tirés ensemble.';
 		return [ $bloque, $alertes ];
+	}
+
+	/** @return array<int,bool> [ id => true ] participants ayant déjà ouvert leur carte */
+	private static function vus( array $parts ): array {
+		$v = [];
+		foreach ( $parts as $p ) if ( $p->vu_le ) $v[ (int) $p->id ] = true;
+		return $v;
+	}
+
+	private static function discrets( int $n ): string {
+		return $n ? ', dont ' . $n . ' carte(s) pas encore ouverte(s) : sans e-mail' : '';
 	}
 
 	/** Adresse de la page personnelle. */
@@ -828,17 +853,20 @@ class SP_Cal_Santa {
 		$x      = $this->participant_poste( $s, $parts );
 		$tirage = [];
 		foreach ( $parts as $p ) if ( $p->reponse === 'oui' && $p->groupe === $x->groupe ) $tirage[ $p->id ] = $p->tire_id;
-		$change = self::remplacer( $tirage, $x->id, self::interdits( $s->regles ) );
+		$change = self::remplacer( $tirage, $x->id, self::interdits( $s->regles ), self::vus( $parts ) );
 		if ( $change === null ) $this->retour( $s->id, 'Aucun remplacement ne respecte les interdictions : supprimez-en une, ou prévenez la personne à la main.', false );
-		$lot = [];
+		$lot      = [];
+		$discrets = 0;
 		foreach ( $change as $a => $b ) {
 			$wpdb->update( self::t_p(), [ 'tire_id' => $b, 'vu_le' => null ], [ 'id' => $a ] );
+			// Carte pas encore ouverte : la première qu'elle ouvrira sera la bonne, inutile de l'alerter.
+			if ( ! $parts[ $a ]->vu_le ) { $discrets++; continue; }
 			if ( $m = self::mail_resultat( $s, $parts[ $a ], true ) ) $lot[] = $m;
 		}
 		$wpdb->update( self::t_p(), [ 'reponse' => 'non', 'tire_id' => null, 'repondu_le' => self::maintenant() ], [ 'id' => $x->id ] );
 		$r = SP_Cal_Mail_Queue::envoyer_lot( $lot, 'Santa secret : désistement' );
-		$this->journaliser( $s->id, 'Désistement de ' . $x->nom . ' (' . count( $change ) . ' tirage(s) changé(s))' );
-		$this->retour( $s->id, 'Désistement enregistré, ' . count( $change ) . ' tirage(s) changé(s). ' . self::bilan( $r ), ! $r['echecs'] );
+		$this->journaliser( $s->id, 'Désistement de ' . $x->nom . ' (' . count( $change ) . ' tirage(s) changé(s)' . self::discrets( $discrets ) . ')' );
+		$this->retour( $s->id, 'Désistement enregistré, ' . count( $change ) . ' tirage(s) changé(s)' . self::discrets( $discrets ) . '. ' . self::bilan( $r ), ! $r['echecs'] );
 	}
 
 	/**
@@ -866,15 +894,28 @@ class SP_Cal_Santa {
 		$d = [ 'reponse' => 'oui', 'groupe' => $groupe, 'repondu_le' => self::maintenant(), 'envoye_le' => self::maintenant() ];
 		if ( $x->mineur && $x->accord === '' ) $d += [ 'accord' => 'Reçu par le bureau', 'accord_le' => self::maintenant() ];
 		$wpdb->update( self::t_p(), $d, [ 'id' => $x->id ] );
-		$lot = [];
+		$lot      = [];
+		$discrets = 0;
 		foreach ( $change as $a => $b ) {
 			$wpdb->update( self::t_p(), [ 'tire_id' => $b, 'vu_le' => null ], [ 'id' => $a ] );
-			$m = $a === $x->id ? self::mail_resultat( $s, $x ) : self::mail_resultat( $s, $parts[ $a ], true, 'd\'une nouvelle inscription' );
+			if ( $a === $x->id ) {
+				$m = self::mail_resultat( $s, $x );
+			} elseif ( ! $parts[ $a ]->vu_le ) {
+				// Carte pas encore ouverte : la première qu'elle ouvrira sera la bonne, inutile de l'alerter.
+				$discrets++;
+				continue;
+			} else {
+				$m = self::mail_resultat( $s, $parts[ $a ], true, 'd\'une nouvelle inscription' );
+			}
 			if ( $m ) $lot[] = $m;
 		}
 		$r = SP_Cal_Mail_Queue::envoyer_lot( $lot, 'Santa secret : inscription tardive' );
-		$this->journaliser( $s->id, 'Inscription après l\'envoi de ' . $x->nom . ' dans « ' . self::nom_groupe( $groupe ) . ' » (1 tirage changé)' );
-		$this->retour( $s->id, $x->nom . ' est inscrit(e) ; une personne du groupe a un nouveau tirage. ' . self::bilan( $r )
+		$this->journaliser( $s->id, 'Inscription après l\'envoi de ' . $x->nom . ' dans « ' . self::nom_groupe( $groupe ) . ' » (1 tirage changé' . self::discrets( $discrets ) . ')' );
+		$this->retour( $s->id, $x->nom . ' est inscrit(e) ; '
+			. ( $discrets
+				? 'le tirage d\'une personne qui n\'avait pas encore ouvert sa carte a changé, sans e-mail (le changement ne se voit pas). '
+				: 'personne du groupe n\'était possible parmi les cartes pas encore ouvertes : une personne qui avait déjà vu sa carte a un nouveau tirage, envoyé par e-mail. ' )
+			. self::bilan( $r )
 			. ( $x->email === '' ? ' Pas d\'adresse e-mail : sa carte est dans son espace.' : '' ), ! $r['echecs'] );
 	}
 
