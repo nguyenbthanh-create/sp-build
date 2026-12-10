@@ -201,10 +201,11 @@ trait SP_Cal_Members_Licences_Stats {
         </table>
         </div>
         <script>
+        function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
         document.getElementById('sp-lic-search').addEventListener('input', function(){
-            var q = this.value.toLowerCase();
+            var q = this.value;
             document.querySelectorAll('#sp-lic-table tbody tr').forEach(function(r){
-                r.style.display = r.dataset.name.indexOf(q) !== -1 ? '' : 'none';
+                r.style.display = spTrouve(r.dataset.name, q) ? '' : 'none';
             });
         });
         </script>

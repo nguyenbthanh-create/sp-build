@@ -4,6 +4,9 @@
 (function ($) {
     'use strict';
 
+    // Recherche de personnes sans accents ni ordre (10/12/2026).
+    function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
+
     var CAL = {
         year:   new Date().getFullYear(),
         month:  new Date().getMonth() + 1,
@@ -1043,9 +1046,9 @@
             });
         },
         applyPresFilter: function () {
-            var q=$('#pres-search').val().toLowerCase(), saisie=$('#pres-flt-saisie').val();
+            var q=$('#pres-search').val(), saisie=$('#pres-flt-saisie').val();
             $('#pres-list .sp-pres-row').each(function(){
-                $(this).toggle((!q||$(this).data('name').indexOf(q)!==-1)&&(!saisie||$(this).data('saisie')===saisie));
+                $(this).toggle((!q||spTrouve($(this).data('name'),q))&&(!saisie||$(this).data('saisie')===saisie));
             });
             $('#pres-list .sp-pres-group-title').each(function(){
                 $(this).toggle($(this).nextUntil('.sp-pres-group-title').filter(':visible').length>0);
@@ -1111,9 +1114,9 @@
                 });
         },
         applyExamFilter: function () {
-            var q=$('#exam-search').val().toLowerCase(), saisie=$('#exam-flt-saisie').val();
+            var q=$('#exam-search').val(), saisie=$('#exam-flt-saisie').val();
             $('#exam-list .sp-exam-row').each(function(){
-                $(this).toggle((!q||$(this).data('name').indexOf(q)!==-1)&&(!saisie||$(this).data('saisie')===saisie));
+                $(this).toggle((!q||spTrouve($(this).data('name'),q))&&(!saisie||$(this).data('saisie')===saisie));
             });
             $('#exam-list .sp-pres-group-title').each(function(){
                 $(this).toggle($(this).nextUntil('.sp-pres-group-title').filter(':visible').length>0);
@@ -1881,7 +1884,7 @@
                 var results = $('#ev-insc-extra-results').empty();
                 if (!q || !CAL.elevesPourCiblage) { results.hide(); return; }
                 var matches = CAL.elevesPourCiblage.filter(function(el){
-                    return el.nom.toLowerCase().indexOf(q) !== -1 && CAL.inscExtraIds.indexOf(el.id) === -1;
+                    return spTrouve(el.nom, q) && CAL.inscExtraIds.indexOf(el.id) === -1;
                 }).slice(0, 8);
                 if (!matches.length) { results.hide(); return; }
                 matches.forEach(function(el){

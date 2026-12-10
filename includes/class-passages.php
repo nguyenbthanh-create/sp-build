@@ -976,13 +976,14 @@ class SP_Cal_Passages {
 				var ecart = (min !== '' && min !== null && age !== '') ? parseInt(min, 10) - parseInt(age, 10) : 0;
 				cell.textContent = ecart > 0 ? '⚠ Trop jeune de ' + ecart + ' an' + (ecart > 1 ? 's' : '') + ' (âge conseillé : ' + min + ' ans)' : '';
 			}
+			function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
 			function maj() {
-				var q = (filtre.value || '').toLowerCase().trim(), n = 0;
+				var q = (filtre.value || '').trim(), n = 0;
 				table.querySelectorAll('tr.cand').forEach(function(tr){
 					var coche = tr.querySelector('input[type=checkbox]').checked;
 					if (coche) n++;
 					tr.classList.toggle('sel', coche);
-					tr.style.display = ((!q || tr.getAttribute('data-nom').indexOf(q) !== -1) && (!selOnly.checked || coche)) ? '' : 'none';
+					tr.style.display = ((!q || spTrouve(tr.getAttribute('data-nom'), q)) && (!selOnly.checked || coche)) ? '' : 'none';
 				});
 				nb.textContent = '(' + n + ' coché' + (n > 1 ? 's' : '') + ')';
 			}

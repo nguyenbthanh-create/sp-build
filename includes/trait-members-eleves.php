@@ -1615,6 +1615,8 @@ trait SP_Cal_Members_Eleves {
         <script>
         (function(){
             /* ── Filtres ─────────────────────────────────────────── */
+            // 10/12/2026 : sans accents ni ordre (« lea barbe » trouve « BARBÉ Léa »).
+            function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
             var fName    = document.getElementById('sp-flt-name');
             var fCat     = document.getElementById('sp-flt-cat');
             var fCatS    = document.getElementById('sp-flt-cat-saisie');
@@ -1629,12 +1631,12 @@ trait SP_Cal_Members_Eleves {
             }
 
             function applyFilter() {
-                var name  = fName  ? fName.value.toLowerCase()  : '';
+                var name  = fName  ? fName.value  : '';
                 var cat   = fCat   ? fCat.value                 : '';
                 var catS  = fCatS  ? fCatS.value                : '';
                 var saison= fSaison? fSaison.value              : '';
                 rows.forEach(function(r){
-                    var ok = ( !name   || r.dataset.name.indexOf(name)    !== -1 )
+                    var ok = ( !name   || spTrouve(r.dataset.name, name) )
                           && ( !cat    || r.dataset.cat          === cat   )
                           && ( !catS   || r.dataset.catSaisie    === catS  )
                           && ( !saison || r.dataset.saison       === saison);

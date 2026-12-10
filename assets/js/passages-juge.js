@@ -197,11 +197,13 @@
 	}
 
 	// ─── Liste des candidats ────────────────────────────────────────────────────
+	// Sans accents ni ordre (10/12/2026).
+	function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
 	function candidatsFiltres() {
-		var q = S.recherche.toLowerCase().trim();
+		var q = S.recherche.trim();
 		return S.data.candidats.filter(function (c) {
 			if (S.cat && c.categorie !== S.cat) return false;
-			return !q || (c.prenom + ' ' + c.nom).toLowerCase().indexOf(q) !== -1;
+			return !q || spTrouve(c.prenom + ' ' + c.nom, q);
 		});
 	}
 

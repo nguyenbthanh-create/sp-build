@@ -287,10 +287,12 @@
     });
 
     /* ── Filtre recherche trainers ───────────────────── */
+    // Sans accents ni ordre (10/12/2026).
+    function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
     $('#sp-flt-trainer').on('input', function () {
-        var q = $(this).val().toLowerCase();
+        var q = $(this).val();
         $('#sp-trainers-table tbody tr').each(function () {
-            $(this).toggle($(this).data('name').indexOf(q) !== -1);
+            $(this).toggle(spTrouve($(this).data('name'), q));
         });
     });
 

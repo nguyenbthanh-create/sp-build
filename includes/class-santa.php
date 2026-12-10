@@ -1096,15 +1096,16 @@ class SP_Cal_Santa {
 		<script>
 		(function () {
 			// Recherche et filtre (saison, groupe) d'une même liste s'ajoutent ; « trier » range sans rien masquer.
+			function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
 			function appliquer(form) {
 				var i = form.querySelector('[data-cherche]'), f = form.querySelector('[data-filtre]');
 				if (!i || !f) return;
-				var q = i.value.toLowerCase(), v = f.value, rang = {};
+				var q = i.value, v = f.value, rang = {};
 				[].forEach.call(f.options, function (o, n) { if (o.value.charAt(0) === '=') rang[o.value] = n; });
 				var l = [].slice.call(form.querySelectorAll(f.dataset.filtre));
 				l.forEach(function (x, n) {
 					if (x.dataset.n === undefined) x.dataset.n = n;
-					x.style.display = x.textContent.toLowerCase().indexOf(q) < 0 || (v.charAt(0) === '=' && v !== '=' + x.dataset.cle) ? 'none' : '';
+					x.style.display = !spTrouve(x.textContent, q) || (v.charAt(0) === '=' && v !== '=' + x.dataset.cle) ? 'none' : '';
 				});
 				l.sort(function (a, b) { return (v === 'tri' ? rang['=' + a.dataset.cle] - rang['=' + b.dataset.cle] : 0) || a.dataset.n - b.dataset.n; });
 				l.forEach(function (x) { x.parentNode.appendChild(x); });
