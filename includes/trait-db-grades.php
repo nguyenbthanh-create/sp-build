@@ -59,6 +59,10 @@ trait SpCalPro_DB_Grades {
         }
 
         // Étape 2 : corrections orthographiques
+        // Parenthèses autour des étoiles et mot « Ceinture » (11/12/2026) : « 5e Bleue (*) » → « 5e Bleue* »
+        $g = preg_replace( '/\(\s*(\*+)\s*\)/', '$1', $g );
+        $g = preg_replace( '/^(\d+\s*\S*)\s+ceinture\s+/iu', '$1 ', $g );
+        $g = preg_replace( '/\b(dan)\s+noire\b/iu', '$1', $g );
         // ° -> e collé au chiffre (ex: 14° -> 14e, 1° -> 1e)
         $g = preg_replace('/(\d)°/', '$1e', $g);
         // ème/eme -> e (ex: 14ème -> 14e)
@@ -72,7 +76,8 @@ trait SpCalPro_DB_Grades {
         $g = str_replace(' *', '*', $g);
         $g = str_replace(' **', '**', $g);
         // Espace entre rang+e et couleur (ex: "14eblanche" -> "14e blanche")
-        $g = preg_replace('/(\d+e[r]?)([\p{L}])/u', '$1 $2', $g);
+        // Groupe atomique : « 1er Dan » ne devient plus « 1e r Dan » (11/12/2026).
+        $g = preg_replace('/(\d+(?>er|e))(\p{L})/u', '$1 $2', $g);
         // POOM / poom -> POOM
         if ( mb_strtolower($g) === 'poom' ) return 'POOM';
         // Dan -> normaliser casse
@@ -328,14 +333,25 @@ trait SpCalPro_DB_Grades {
     public static function cle_grade( $g ) {
         $g = mb_strtolower( trim( (string) $g ) );
         $g = str_replace( '°', 'e', $g );
-        $g = preg_replace( '/^(\d+)\s*(er|ère|ème|eme)\b/u', '$1e', $g );
+        // 11/12/2026 : « 5e Bleue (*) », « 19e Ceinture blanche », « 1e r Dan Noire » (imports) = grades du Parcours.
+        $g = str_replace( array( '(', ')' ), '', $g );
+        $g = preg_replace( '/\bceinture\s+/u', '', $g );
+        $g = preg_replace( '/\bdan\s+noire\b/u', 'dan', $g );
+        $g = preg_replace( '/^(\d+)\s*(e\s*r|er|ère|ème|eme)\b/u', '$1e', $g );
         return preg_replace( '/\s+/u', '', $g );
+    }
+
+    /** Numéro d'un grade (« 5e bleue* » → 5, « 1er Dan » → 1), null s'il n'en a pas (POOM, texte libre). */
+    private static function rang_grade( $g ) {
+        return preg_match( '/^\s*(\d{1,2})\s*(e|er|ère|ème|eme)?\b/iu', (string) $g, $m ) ? (int) $m[1] : null;
     }
 
     /** Ceinture d'un grade sans son rang, pour rapprocher deux numérotations : « 12e jaune* » → « jaune* ». */
     private static function grade_sans_rang( $grade ) {
         $g = mb_strtolower( trim( (string) $grade ) );
-        $g = preg_replace( '/^\d+\s*(e|er|ère|ème|eme)?\s+/u', '', $g );
+        $g = str_replace( array( '(', ')' ), '', $g );
+        $g = preg_replace( '/\bceinture\s+/u', '', $g );
+        $g = preg_replace( '/^\d+\s*(e\s*r|e|er|ère|ème|eme)?\s+/u', '', $g );
         return preg_replace( '/\s+/', '', $g );
     }
 
@@ -357,11 +373,7 @@ trait SpCalPro_DB_Grades {
 
             $cat   = $el->categorie_age === 'Adulte' ? 'Ado/adulte' : $el->categorie_age;
             $chain = $ref[ $cat ] ?? array();
-            $cle   = self::grade_sans_rang( $el->grade );
-            $propose = '';
-            foreach ( $chain as $g ) {
-                if ( self::grade_sans_rang( $g ) === $cle ) { $propose = $g; break; }
-            }
+            $propose = self::proposer_grade( (string) $el->grade, $chain, $ref );
             $out[] = array(
                 'id'      => (int) $el->id,
                 'nom'     => trim( $el->prenom . ' ' . $el->nom ),
@@ -372,6 +384,53 @@ trait SpCalPro_DB_Grades {
             );
         }
         return $out;
+    }
+
+    /**
+     * Grade du Parcours proposé pour un grade écrit autrement (11/12/2026), '' si pas de correspondance sûre :
+     * 1. même grade écrit autrement (« 5e Bleue (*) » → « 5e bleue* », « 1e r Dan Noire » → « 1er Dan ») ;
+     * 2. keup (1 à 10) de même numéro et même couleur, étoiles mises à part (« 1e Rouge (***) » → « 1e rouge ») ;
+     * 3. grade de keup (1 à 10) d'une autre catégorie : même numéro de keup FFTDA dans la sienne
+     *    (« 7e violette* » Enfant sur une fiche Ado → « 7e jaune** ») ;
+     * 4. sinon même couleur, seulement pour une couleur présente une seule fois dans la chaîne et hors Dan / Poom
+     *    (ancienne numérotation Baby / Enfant), et pas si le même numéro existe dans une autre écriture de cette
+     *    couleur (« 12e Orange » : 12e orange* ou 13e orange ?). Jamais un autre numéro de Dan (« 7e Dan » restait proposé en « 1er Dan »).
+     */
+    private static function proposer_grade( $grade, array $chain, array $ref ) {
+        $cle  = self::cle_grade( $grade );
+        $rang = self::rang_grade( $grade );
+        $dan  = (bool) preg_match( '/\bdan\b/iu', $grade );
+        $poom = (bool) preg_match( '/\bpoom\b/iu', $grade );
+        foreach ( $chain as $g ) {
+            if ( self::cle_grade( $g ) === $cle ) return $g;
+        }
+        if ( $dan || $poom || $rang === null ) return '';
+        $coul = str_replace( '*', '', self::grade_sans_rang( $grade ) );
+        $meme_rang = '';
+        foreach ( $chain as $g ) {
+            if ( self::rang_grade( $g ) === $rang && ! preg_match( '/\b(dan|poom)\b/iu', $g )
+                 && str_replace( '*', '', self::grade_sans_rang( $g ) ) === $coul ) $meme_rang = $g;
+        }
+        if ( $meme_rang !== '' && $rang <= 10 ) return $meme_rang;
+        if ( $rang <= 10 ) {
+            foreach ( $ref as $autre ) {
+                foreach ( $autre as $g_autre ) {
+                    if ( self::cle_grade( $g_autre ) !== $cle ) continue;
+                    foreach ( $chain as $g ) {
+                        if ( self::rang_grade( $g ) === $rang && ! preg_match( '/\b(dan|poom)\b/iu', $g ) ) return $g;
+                    }
+                }
+            }
+        }
+        $cle_coul = self::grade_sans_rang( $grade );
+        $trouves  = array();
+        foreach ( $chain as $g ) {
+            if ( ! preg_match( '/\b(dan|poom)\b/iu', $g ) && self::grade_sans_rang( $g ) === $cle_coul ) $trouves[] = $g;
+        }
+        if ( count( $trouves ) !== 1 ) return '';
+        // Ancienne ou nouvelle numérotation ? (« 12e Orange » : 12e orange* ou 13e orange) : à choisir à la main.
+        if ( $meme_rang !== '' && $meme_rang !== $trouves[0] ) return '';
+        return $trouves[0];
     }
 
     /**

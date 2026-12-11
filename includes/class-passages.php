@@ -929,7 +929,7 @@ class SP_Cal_Passages {
 						$cand   = $cands[ $eid ] ?? null;
 						$vise   = $cand ? $cand->grade_vise : $this->grade_vise_defaut( $el );
 						$age    = self::age_a( $el, $p->date );
-						$connu  = trim( (string) $el->grade ) === '' || self::position( $chaine, (string) $el->grade ) >= 0;
+						$connu  = trim( (string) $el->grade ) === '' || self::est_dan( (string) $el->grade ) || self::position( $chaine, (string) $el->grade ) >= 0;
 						?>
 						<tr class="cand<?php echo $cand ? ' sel' : ''; ?>" data-age="<?php echo $age === null ? '' : intval( $age ); ?>" data-nom="<?php echo esc_attr( mb_strtolower( $el->nom . ' ' . $el->prenom ) ); ?>">
 							<td><input type="checkbox" name="sel[]" value="<?php echo $eid; // phpcs:ignore ?>" <?php checked( (bool) $cand ); ?>></td>
