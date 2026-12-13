@@ -370,6 +370,8 @@ trait SpCalPro_DB_Grades {
         $out = array();
         foreach ( $eleves as $el ) {
             if ( in_array( $el->grade, $tous, true ) ) continue;   // déjà au référentiel TKD Parcours
+            // Dan bien écrit (« 7e Dan ») : le Parcours s'arrête au 1er Dan, rien à harmoniser (13/12/2026).
+            if ( preg_match( '/^\d{1,2}(e|er)\s+Dan$/u', trim( (string) $el->grade ) ) ) continue;
 
             $cat   = $el->categorie_age === 'Adulte' ? 'Ado/adulte' : $el->categorie_age;
             $chain = $ref[ $cat ] ?? array();
