@@ -582,7 +582,7 @@ class SP_Cal_Inscriptions {
                 <span id="sp-insc-sel-count" style="font-size:12px;color:#6b7280;display:none;"></span>
                 <select id="sp-insc-bulk-action" style="height:30px;border:1px solid #8c8f94;border-radius:4px;padding:0 6px;font-size:13px;">
                     <option value="">— Action groupée —</option>
-                    <option value="renvoi">📨 Renvoyer l'invitation</option>
+                    <option value="renvoi">📨 Envoyer / renvoyer l'invitation</option>
                     <option value="inscrit">✅ Marquer comme inscrit(e)</option>
                     <option value="refuse">❌ Marquer comme décliné</option>
                     <option value="en_attente">🔄 Remettre en attente</option>
@@ -613,8 +613,8 @@ class SP_Cal_Inscriptions {
                                    : ( ! empty( $insc->email_parent ) ? esc_html( $insc->email_parent ) . ' <span style="font-size:11px;color:#9ca3af;">(parent)</span>' : '—' );
                 ?>
                 <tr data-eleve="<?php echo intval($insc->eleve_id); ?>">
-                    <td><input type="checkbox" class="sp-insc-cb" value="<?php echo intval($insc->eleve_id); ?>"
-                        <?php echo is_null($insc->statut) ? 'disabled title="Non encore invité"' : ''; ?>></td>
+                    <?php // 14/12/2026 : case cochable même sans invitation (ajax_inscription_bulk crée la ligne ; « Renvoyer » invite la personne). ?>
+                    <td><input type="checkbox" class="sp-insc-cb" value="<?php echo intval($insc->eleve_id); ?>"></td>
                     <td><strong><?php echo esc_html( $insc->prenom . ' ' . mb_strtoupper($insc->nom) ); ?></strong></td>
                     <td><?php echo esc_html( $insc->categorie_age ?: $this->db->label_discipline( $insc->categorie_saisie ?: '' ) ?: '—' ); ?></td>
                     <td style="font-size:12px;"><?php echo $email_affiche; ?></td>
