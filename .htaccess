@@ -7,7 +7,7 @@ RewriteEngine On
 RewriteRule (^|/)\.git(/|$) - [F,L]
 
 # Fichiers de doc / dev par nom ou extension
-<FilesMatch "(^CLAUDE\.md$|^EVOLUTION\.md$|^REALISATION\.md$|^readme\.txt$|^composer\.(json|lock)$|\.(md|json|sql|log)$)">
+<FilesMatch "(^CLAUDE\.md$|^photobooth\.html$|^EVOLUTION\.md$|^REALISATION\.md$|^readme\.txt$|^composer\.(json|lock)$|\.(md|json|sql|log)$)">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
