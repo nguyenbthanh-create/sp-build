@@ -693,6 +693,7 @@ class SP_Cal_Passages {
 		.sp-pg .sp-pg-table th,.sp-pg .sp-pg-table td{padding:6px 8px;border-bottom:1px solid #f0f0f1;text-align:left;vertical-align:middle;}
 		.sp-pg .sp-pg-table tr.sel{background:#f0f6fc;}
 		.sp-pg .sp-pg-table tr.cat td{background:#f6f7f7;font-weight:700;padding-top:12px;}
+		.sp-pg .sp-pg-table tr.cat .sp-pg-catnb{font-weight:400;}
 		.sp-pg .sp-pg-alerte{color:#b45309;font-weight:600;}
 		.sp-pg .sp-pg-muted{color:#787c82;}
 		.sp-pg .sp-pg-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
@@ -911,8 +912,15 @@ class SP_Cal_Passages {
 		?>
 		<div class="sp-pg-box">
 			<h2>Candidats <span class="sp-pg-muted" id="sp-pg-nbsel"></span></h2>
+			<p class="description">Pour choisir une catégorie entière, cochez la case de son titre (Enfant, Ado/adulte…), puis décochez ou cochez les élèves un par un. La liste peut n'afficher qu'une catégorie.</p>
 			<p class="description">Grade visé proposé : le grade suivant dans TKD Parcours (modifiable pour un saut). L'âge conseillé du Parcours n'est jamais bloquant : une alerte s'affiche si l'élève est trop jeune. Les Dan ne se passent pas au club.</p>
 			<div class="sp-pg-tools">
+				<select id="sp-pg-catfiltre" aria-label="Catégorie affichée">
+					<option value="*">Toutes les catégories</option>
+					<?php foreach ( $par_cat as $cat => $liste ) : if ( ! $liste ) continue; ?>
+						<option value="<?php echo esc_attr( $cat ); ?>"><?php echo esc_html( $cat !== '' ? $cat : 'Catégorie hors Parcours' ); ?></option>
+					<?php endforeach; ?>
+				</select>
 				<input type="search" id="sp-pg-filtre" placeholder="Rechercher un élève…" class="regular-text">
 				<label><input type="checkbox" id="sp-pg-sel-only"> Seulement les candidats cochés</label>
 			</div>
@@ -923,7 +931,7 @@ class SP_Cal_Passages {
 					if ( ! $liste ) continue;
 					$chaine = $parcours[ $cat ] ?? [];
 					?>
-					<tr class="cat"><td colspan="6"><?php echo esc_html( $cat !== '' ? $cat : 'Catégorie hors Parcours' ); ?></td></tr>
+					<tr class="cat" data-cat="<?php echo esc_attr( $cat ); ?>"><td><input type="checkbox" class="sp-pg-catall" aria-label="Cocher toute la catégorie <?php echo esc_attr( $cat !== '' ? $cat : 'hors Parcours' ); ?>" title="Cocher ou décocher toute la catégorie"></td><td colspan="5"><?php echo esc_html( $cat !== '' ? $cat : 'Catégorie hors Parcours' ); ?> <span class="sp-pg-muted sp-pg-catnb"></span></td></tr>
 					<?php foreach ( $liste as $el ) :
 						$eid    = intval( $el->id );
 						$cand   = $cands[ $eid ] ?? null;
@@ -931,7 +939,7 @@ class SP_Cal_Passages {
 						$age    = self::age_a( $el, $p->date );
 						$connu  = trim( (string) $el->grade ) === '' || self::est_dan( (string) $el->grade ) || self::position( $chaine, (string) $el->grade ) >= 0;
 						?>
-						<tr class="cand<?php echo $cand ? ' sel' : ''; ?>" data-age="<?php echo $age === null ? '' : intval( $age ); ?>" data-nom="<?php echo esc_attr( mb_strtolower( $el->nom . ' ' . $el->prenom ) ); ?>">
+						<tr class="cand<?php echo $cand ? ' sel' : ''; ?>" data-cat="<?php echo esc_attr( $cat ); ?>" data-age="<?php echo $age === null ? '' : intval( $age ); ?>" data-nom="<?php echo esc_attr( mb_strtolower( $el->nom . ' ' . $el->prenom ) ); ?>">
 							<td><input type="checkbox" name="sel[]" value="<?php echo $eid; // phpcs:ignore ?>" <?php checked( (bool) $cand ); ?>></td>
 							<td><?php echo esc_html( mb_strtoupper( $el->nom ) . ' ' . $el->prenom ); ?></td>
 							<td class="hide-sm"><?php echo $age === null ? '<span class="sp-pg-muted">?</span>' : intval( $age ) . ' ans'; ?></td>
@@ -955,7 +963,7 @@ class SP_Cal_Passages {
 				endforeach;
 				foreach ( $cands as $eid => $c ) :
 					if ( in_array( $eid, $vus, true ) ) continue; ?>
-					<tr class="cand sel" data-age="" data-nom="<?php echo esc_attr( mb_strtolower( $c->nom . ' ' . $c->prenom ) ); ?>">
+					<tr class="cand sel" data-cat="*inactif" data-age="" data-nom="<?php echo esc_attr( mb_strtolower( $c->nom . ' ' . $c->prenom ) ); ?>">
 						<td><input type="checkbox" name="sel[]" value="<?php echo intval( $eid ); ?>" checked></td>
 						<td><?php echo esc_html( mb_strtoupper( (string) $c->nom ) . ' ' . $c->prenom ); ?> <span class="sp-pg-muted">(inactif)</span></td>
 						<td class="hide-sm"></td><td><?php echo esc_html( $c->grade_actuel ); ?></td>
@@ -968,7 +976,8 @@ class SP_Cal_Passages {
 		<script>
 		(function(){
 			var table = document.getElementById('sp-pg-cands'), filtre = document.getElementById('sp-pg-filtre'),
-			    selOnly = document.getElementById('sp-pg-sel-only'), nb = document.getElementById('sp-pg-nbsel');
+			    selOnly = document.getElementById('sp-pg-sel-only'), nb = document.getElementById('sp-pg-nbsel'),
+			    catFiltre = document.getElementById('sp-pg-catfiltre');
 			function alerte(tr) {
 				var sel = tr.querySelector('select'), cell = tr.querySelector('.alerte');
 				if (!sel || !cell) return;
@@ -978,21 +987,37 @@ class SP_Cal_Passages {
 			}
 			function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
 			function maj() {
-				var q = (filtre.value || '').trim(), n = 0;
+				var q = (filtre.value || '').trim(), n = 0, c = catFiltre.value, parCat = {};
 				table.querySelectorAll('tr.cand').forEach(function(tr){
-					var coche = tr.querySelector('input[type=checkbox]').checked;
+					var coche = tr.querySelector('input[type=checkbox]').checked, k = tr.getAttribute('data-cat');
 					if (coche) n++;
+					parCat[k] = parCat[k] || [0, 0]; parCat[k][1]++; if (coche) parCat[k][0]++;
 					tr.classList.toggle('sel', coche);
-					tr.style.display = ((!q || spTrouve(tr.getAttribute('data-nom'), q)) && (!selOnly.checked || coche)) ? '' : 'none';
+					var bonneCat = c === '*' || k === c || k === '*inactif';
+					tr.style.display = (bonneCat && (!q || spTrouve(tr.getAttribute('data-nom'), q)) && (!selOnly.checked || coche)) ? '' : 'none';
+				});
+				// Titres de catégorie : case « toute la catégorie » (cochée, partielle ou vide) et nombre de cochés
+				table.querySelectorAll('tr.cat').forEach(function(tr){
+					var k = tr.getAttribute('data-cat'), v = parCat[k] || [0, 0], box = tr.querySelector('.sp-pg-catall');
+					box.checked = v[1] > 0 && v[0] === v[1];
+					box.indeterminate = v[0] > 0 && v[0] < v[1];
+					tr.querySelector('.sp-pg-catnb').textContent = '(' + v[0] + ' / ' + v[1] + ' coché' + (v[0] > 1 ? 's' : '') + ')';
+					tr.style.display = (c === '*' || k === c) ? '' : 'none';
 				});
 				nb.textContent = '(' + n + ' coché' + (n > 1 ? 's' : '') + ')';
 			}
 			table.addEventListener('change', function(e){
+				if (e.target.classList.contains('sp-pg-catall')) {
+					// Toute la catégorie d'un coup ; on affine ensuite élève par élève.
+					var k = e.target.closest('tr.cat').getAttribute('data-cat'), oui = e.target.checked;
+					table.querySelectorAll('tr.cand').forEach(function(l){ if (l.getAttribute('data-cat') === k) l.querySelector('input[type=checkbox]').checked = oui; });
+					maj(); return;
+				}
 				var tr = e.target.closest('tr.cand'); if (!tr) return;
 				if (e.target.tagName === 'SELECT') { alerte(tr); tr.querySelector('input[type=checkbox]').checked = true; }
 				maj();
 			});
-			filtre.addEventListener('input', maj); selOnly.addEventListener('change', maj);
+			filtre.addEventListener('input', maj); selOnly.addEventListener('change', maj); catFiltre.addEventListener('change', maj);
 			table.querySelectorAll('tr.cand').forEach(alerte); maj();
 		})();
 		</script>
