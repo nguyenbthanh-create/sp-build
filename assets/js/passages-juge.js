@@ -29,6 +29,7 @@
 	var S = {
 		data: null, erreur: '',
 		vue: 'liste', idx: 0, cat: '', recherche: '',
+		sel: {}, // candidats cochés par ce juge (« devant ma table »), gardés sur l'appareil
 		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {},
 		file: [], envoi: false, horsLigne: false, toast: ''
 	};
@@ -199,8 +200,15 @@
 	// ─── Liste des candidats ────────────────────────────────────────────────────
 	// Sans accents ni ordre (10/12/2026).
 	function spN(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-'\u2019]/g,' ');}function spTrouve(t,q){var m=spN(q).split(/\s+/),x=spN(t);for(var i=0;i<m.length;i++){if(m[i]&&x.indexOf(m[i])===-1)return false;}return true;}
+	// Sélection (18/12/2026) : le juge coche les candidats qui passent devant sa table ;
+	// le filtre « Ma sélection » (S.cat === '*sel') limite la liste et ◀ ▶ à ceux-là.
+	function nbSel() {
+		return S.data.candidats.filter(function (c) { return S.sel[c.id]; }).length;
+	}
+	function sauverSel() { ecrire('sel', S.sel); }
 	function candidatsFiltres() {
 		var q = S.recherche.trim();
+		if (S.cat === '*sel') return S.data.candidats.filter(function (c) { return S.sel[c.id]; });
 		return S.data.candidats.filter(function (c) {
 			if (S.cat && c.categorie !== S.cat) return false;
 			return !q || spTrouve(c.prenom + ' ' + c.nom, q);
@@ -212,16 +220,28 @@
 		if (!cands.length) return '<p class="pg-vide">Aucun candidat dans ce passage.</p>';
 		var cats = [];
 		cands.forEach(function (c) { if (c.categorie && cats.indexOf(c.categorie) === -1) cats.push(c.categorie); });
+		var ns = nbSel(), enSel = S.cat === '*sel';
+		if (enSel && !ns) S.cat = enSel = '';
 		var html = '<div class="pg-filtres">';
-		if (cats.length > 1) {
+		if (cats.length > 1 || ns) {
 			html += '<div class="pg-chips"><button data-act="cat" data-v="" class="' + (!S.cat ? 'on' : '') + '">Tous</button>';
-			cats.forEach(function (k) { html += '<button data-act="cat" data-v="' + esc(k) + '" class="' + (S.cat === k ? 'on' : '') + '">' + esc(k) + '</button>'; });
+			if (cats.length > 1) cats.forEach(function (k) { html += '<button data-act="cat" data-v="' + esc(k) + '" class="' + (S.cat === k ? 'on' : '') + '">' + esc(k) + '</button>'; });
+			if (ns) html += '<button data-act="cat" data-v="*sel" class="pg-chip-sel' + (enSel ? ' on' : '') + '">☑ Ma sélection (' + ns + ')</button>';
 			html += '</div>';
 		}
-		html += '<input type="search" id="pg-recherche" placeholder="Rechercher…" value="' + esc(S.recherche) + '"></div><ul class="pg-liste">';
-		candidatsFiltres().forEach(function (c) {
-			var n = progres(c), t = c.criteres.length;
-			html += '<li><button data-act="ouvrir" data-id="' + c.id + '">'
+		if (!enSel) html += '<input type="search" id="pg-recherche" placeholder="Rechercher…" value="' + esc(S.recherche) + '">';
+		var vis = candidatsFiltres(), tousCoches = vis.length && vis.every(function (c) { return S.sel[c.id]; });
+		html += '<div class="pg-sel-barre">'
+			+ (ns ? '<button data-act="noter-sel" class="pg-btn">▶ Noter la sélection (' + ns + ')</button>' : '<span class="pg-aide">Cochez les candidats qui passent devant votre table.</span>')
+			+ '<span class="pg-sel-outils">'
+			+ (!enSel && vis.length && !tousCoches ? '<button data-act="cocher-vis" class="pg-lien">Cocher les ' + vis.length + ' affichés</button>' : '')
+			+ (ns ? '<button data-act="decocher-tout" class="pg-lien">Tout décocher</button>' : '')
+			+ '</span></div>';
+		html += '</div><ul class="pg-liste">';
+		vis.forEach(function (c) {
+			var n = progres(c), t = c.criteres.length, coche = !!S.sel[c.id];
+			html += '<li class="' + (coche ? 'sel' : '') + '"><button data-act="cocher" data-id="' + c.id + '" class="pg-case" role="checkbox" aria-checked="' + coche + '" aria-label="Cocher ' + esc(c.prenom + ' ' + c.nom) + '">' + (coche ? '☑' : '☐') + '</button>'
+				+ '<button data-act="ouvrir" data-id="' + c.id + '" class="pg-ligne">'
 				+ '<span class="pg-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + (c.alerte_age ? ' <span class="pg-alerte-mini">⚠</span>' : '') + '</span>'
 				+ '<span class="pg-grades">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise) + '</span>'
 				+ '<span class="pg-prog' + (t && n === t ? ' fini' : '') + '">' + (S.data.moi ? n + '/' + t : '') + '</span>'
@@ -238,7 +258,7 @@
 		var c = liste[S.idx], ev = mesEvals(c.id), ro = lecture();
 		var html = '<div class="pg-fiche">'
 			+ '<div class="pg-nav"><button data-act="prec" ' + (S.idx === 0 ? 'disabled' : '') + '>◀</button>'
-			+ '<button data-act="vue" data-v="liste" class="pg-nav-liste">Liste · ' + (S.idx + 1) + '/' + liste.length + '</button>'
+			+ '<button data-act="vue" data-v="liste" class="pg-nav-liste">' + (S.cat === '*sel' ? 'Ma sélection' : 'Liste') + ' · ' + (S.idx + 1) + '/' + liste.length + '</button>'
 			+ '<button data-act="suiv" ' + (S.idx >= liste.length - 1 ? 'disabled' : '') + '>▶</button></div>'
 			+ '<h2 class="pg-cand">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</h2>'
 			+ '<div class="pg-grades pg-grades-xl">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise)
@@ -411,6 +431,17 @@
 
 		if (act === 'vue') { S.vue = v; if (v === 'resultats') chargerResultats(); rendre(); window.scrollTo(0, 0); return; }
 		if (act === 'cat') { S.cat = v; rendre(); return; }
+		if (act === 'cocher') {
+			var cid = +b.getAttribute('data-id');
+			if (S.sel[cid]) delete S.sel[cid]; else S.sel[cid] = 1;
+			sauverSel(); rendre(); return;
+		}
+		if (act === 'cocher-vis') { candidatsFiltres().forEach(function (x) { S.sel[x.id] = 1; }); sauverSel(); rendre(); return; }
+		if (act === 'decocher-tout') {
+			if (nbSel() > 3 && !window.confirm('Décocher les ' + nbSel() + ' candidats de votre sélection ? Leurs notes sont gardées.')) return;
+			S.sel = {}; if (S.cat === '*sel') S.cat = ''; sauverSel(); rendre(); return;
+		}
+		if (act === 'noter-sel') { S.cat = '*sel'; S.idx = 0; S.vue = 'fiche'; rendre(); window.scrollTo(0, 0); return; }
 		if (act === 'ouvrir') {
 			var id = +b.getAttribute('data-id');
 			S.idx = candidatsFiltres().findIndex(function (x) { return x.id === id; });
@@ -501,6 +532,7 @@
 
 	// ─── Démarrage ──────────────────────────────────────────────────────────────
 	S.file = lire('f') || [];
+	S.sel = lire('sel') || {};
 	if (!CFG.token) S.vue = 'resultats';
 	charger().then(function () {
 		if (S.vue === 'resultats' && S.data) chargerResultats();
