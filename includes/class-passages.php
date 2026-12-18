@@ -318,7 +318,7 @@ class SP_Cal_Passages {
 		$epreuves = [];
 		$cle_vise = self::cle_grade( $grade_vise );
 		foreach ( $this->get_epreuves( true ) as $ep ) {
-			if ( $ep->portee === 'categorie' && $ep->portee_valeur !== $cat ) continue;
+			if ( $ep->portee === 'categorie' && ! in_array( $cat, self::cats_portee( $ep ), true ) ) continue;
 			if ( $ep->portee === 'grades' ) {
 				$liste = array_map( [ __CLASS__, 'cle_grade' ], (array) ( json_decode( (string) $ep->portee_valeur, true ) ?: [] ) );
 				if ( ! in_array( $cle_vise, $liste, true ) ) continue;
@@ -1126,12 +1126,15 @@ class SP_Cal_Passages {
 					<tr><th>Pour qui</th><td>
 						<select name="portee" id="sp-pg-portee">
 							<option value="tous" <?php selected( $edit->portee ?? 'tous', 'tous' ); ?>>Tous les candidats</option>
-							<option value="categorie" <?php selected( $edit->portee ?? '', 'categorie' ); ?>>Une catégorie</option>
+							<option value="categorie" <?php selected( $edit->portee ?? '', 'categorie' ); ?>>Une ou deux catégories</option>
 							<option value="grades" <?php selected( $edit->portee ?? '', 'grades' ); ?>>Certains grades visés</option>
 						</select>
-						<span class="portee-categorie"> <select name="portee_categorie">
-							<?php foreach ( [ 'Baby', 'Enfant', 'Ado/adulte' ] as $c ) echo '<option' . selected( ( $edit && $edit->portee === 'categorie' ) ? $edit->portee_valeur : '', $c, false ) . '>' . esc_html( $c ) . '</option>'; ?>
-						</select></span>
+						<span class="portee-categorie">
+							<?php // 18/12/2026 (demande de l'utilisateur) : jusqu'à 2 catégories, enregistrées « Enfant|Ado/adulte ».
+							$cats_sel = ( $edit && $edit->portee === 'categorie' ) ? self::cats_portee( $edit ) : [];
+							foreach ( self::CATS_EPREUVE as $c ) echo ' <label style="margin-left:10px"><input type="checkbox" name="portee_categorie[]" value="' . esc_attr( $c ) . '"' . checked( in_array( $c, $cats_sel, true ), true, false ) . '> ' . esc_html( $c ) . '</label>'; ?>
+							<span class="sp-pg-muted" style="margin-left:8px">(2 au maximum)</span>
+						</span>
 						<div class="portee-grades" style="margin-top:8px">
 							<?php foreach ( $grades_tous as $cat => $liste ) : ?>
 								<p style="margin:6px 0 2px"><strong><?php echo esc_html( $cat ); ?></strong></p>
@@ -1176,14 +1179,33 @@ class SP_Cal_Passages {
 				f.querySelector('tr.seuils').style.display          = type.value === 'niveaux' ? 'none' : '';
 				f.querySelector('.unite').style.display             = type.value === 'mesure' ? '' : 'none';
 			}
+			// Catégories : 2 au maximum (les autres cases se grisent), au moins une à l'enregistrement.
+			var cats = f.querySelectorAll('input[name="portee_categorie[]"]');
+			function limite(){
+				var n = 0; cats.forEach(function(c){ if (c.checked) n++; });
+				cats.forEach(function(c){ c.disabled = !c.checked && n >= 2; });
+			}
+			cats.forEach(function(c){ c.addEventListener('change', limite); }); limite();
+			f.addEventListener('submit', function(e){
+				if (portee.value !== 'categorie') return;
+				var n = 0; cats.forEach(function(c){ if (c.checked) n++; });
+				if (!n) { e.preventDefault(); alert('Cochez au moins une catégorie.'); }
+			});
 			portee.addEventListener('change', maj); type.addEventListener('change', maj); maj();
 		})();
 		</script>
 		<?php
 	}
 
+	const CATS_EPREUVE = [ 'Baby', 'Enfant', 'Ado/adulte' ];
+
+	/** Catégories d'une épreuve « par catégorie » : une ou deux, séparées par « | » (ancien format : une seule). */
+	private static function cats_portee( $e ): array {
+		return array_values( array_filter( array_map( 'trim', explode( '|', (string) $e->portee_valeur ) ), 'strlen' ) );
+	}
+
 	private static function libelle_portee( $e ): string {
-		if ( $e->portee === 'categorie' ) return $e->portee_valeur;
+		if ( $e->portee === 'categorie' ) return implode( ' + ', self::cats_portee( $e ) );
 		if ( $e->portee === 'grades' ) {
 			$l = (array) json_decode( (string) $e->portee_valeur, true );
 			return count( $l ) <= 3 ? implode( ', ', $l ) : count( $l ) . ' grades';
@@ -1389,7 +1411,11 @@ class SP_Cal_Passages {
 		$type   = sanitize_key( $_POST['type'] ?? 'niveaux' );
 		if ( ! in_array( $type, [ 'niveaux', 'note', 'mesure' ], true ) ) $type = 'niveaux';
 		$val    = '';
-		if ( $portee === 'categorie' ) $val = sanitize_text_field( wp_unslash( $_POST['portee_categorie'] ?? '' ) );
+		if ( $portee === 'categorie' ) {
+			$choix = array_map( static fn( $c ) => sanitize_text_field( wp_unslash( $c ) ), (array) ( $_POST['portee_categorie'] ?? [] ) );
+			$choix = array_slice( array_values( array_intersect( self::CATS_EPREUVE, $choix ) ), 0, 2 );
+			if ( $choix ) $val = implode( '|', $choix ); else $portee = 'tous';
+		}
 		if ( $portee === 'grades' ) $val = wp_json_encode( array_values( array_map( static fn( $g ) => sanitize_text_field( wp_unslash( $g ) ), (array) ( $_POST['portee_grades'] ?? [] ) ) ) );
 		$num    = static function ( $k ) {
 			$v = trim( (string) wp_unslash( $_POST[ $k ] ?? '' ) );
