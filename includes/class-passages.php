@@ -739,7 +739,7 @@ class SP_Cal_Passages {
 				<p class="sp-pg-muted">Aucun passage pour l'instant.</p>
 			<?php else : ?>
 				<table class="sp-pg-table">
-					<thead><tr><th>Date</th><th>Intitulé</th><th>Statut</th><th>Candidats</th><th class="hide-sm">Juges</th></tr></thead>
+					<thead><tr><th>Date</th><th>Intitulé</th><th>Statut</th><th>Candidats</th><th class="hide-sm">Juges</th><th></th></tr></thead>
 					<tbody>
 					<?php foreach ( $rows as $r ) : ?>
 						<tr>
@@ -748,6 +748,15 @@ class SP_Cal_Passages {
 							<td><span class="sp-pg-badge st-<?php echo esc_attr( $r->statut ); ?>"><?php echo esc_html( self::STATUTS[ $r->statut ] ?? $r->statut ); ?></span></td>
 							<td><?php echo intval( $r->nb_cand ); ?></td>
 							<td class="hide-sm"><?php echo intval( $r->nb_juges ); ?></td>
+							<td class="sp-pg-ep-actions"><?php // Suppression rapide (18/12/2026, demande de l'utilisateur) : comme le lien de la fiche, seulement en préparation.
+								if ( $r->statut === 'preparation' ) : ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Supprimer le passage « ' . $r->titre . ' » du ' . self::date_fr( $r->date ) . ', ses ' . intval( $r->nb_cand ) . ' candidat(s), ses juges et leurs notes ?' ) ); ?>);">
+									<?php wp_nonce_field( 'sp_passage_supprimer_' . intval( $r->id ) ); ?>
+									<input type="hidden" name="action" value="sp_passage_supprimer">
+									<input type="hidden" name="passage_id" value="<?php echo intval( $r->id ); ?>">
+									<button class="button-link button-link-delete">Supprimer</button>
+								</form>
+								<?php endif; ?></td>
 						</tr>
 					<?php endforeach; ?>
 					</tbody>
