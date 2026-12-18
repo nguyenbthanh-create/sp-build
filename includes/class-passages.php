@@ -694,6 +694,8 @@ class SP_Cal_Passages {
 		.sp-pg .sp-pg-table tr.sel{background:#f0f6fc;}
 		.sp-pg .sp-pg-table tr.cat td{background:#f6f7f7;font-weight:700;padding-top:12px;}
 		.sp-pg .sp-pg-table tr.cat .sp-pg-catnb{font-weight:400;}
+		.sp-pg .sp-pg-ep-actions{white-space:nowrap;}
+		.sp-pg .sp-pg-ep-actions form{display:inline;margin-left:12px;}
 		.sp-pg .sp-pg-alerte{color:#b45309;font-weight:600;}
 		.sp-pg .sp-pg-muted{color:#787c82;}
 		.sp-pg .sp-pg-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
@@ -1098,7 +1100,14 @@ class SP_Cal_Passages {
 							<td><?php echo esc_html( self::libelle_portee( $e ) ); ?></td>
 							<td><?php echo esc_html( $types[ $e->type ] ?? $e->type ); ?></td>
 							<td class="hide-sm"><?php echo $e->type === 'niveaux' ? '—' : esc_html( 'acquis ≥ ' . self::nb( $e->seuil_acquis ) . ( $e->seuil_revoir !== null ? ', à revoir ≥ ' . self::nb( $e->seuil_revoir ) : '' ) . ( $e->unite ? ' ' . $e->unite : '' ) ); ?></td>
-							<td><a href="<?php echo esc_url( self::url( [ 'tab' => 'epreuves', 'epreuve' => $e->id ] ) ); ?>">Modifier</a></td>
+							<td class="sp-pg-ep-actions"><a href="<?php echo esc_url( self::url( [ 'tab' => 'epreuves', 'epreuve' => $e->id ] ) ); ?>">Modifier</a>
+								<?php // Suppression rapide (18/12/2026, demande de l'utilisateur) : même action que le bouton de la fiche, avec confirmation. ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Supprimer l\'épreuve « ' . $e->nom . ' » ? Les passages déjà ouverts gardent leur grille.' ) ); ?>);">
+									<?php wp_nonce_field( 'sp_passage_epreuve_suppr' ); ?>
+									<input type="hidden" name="action" value="sp_passage_epreuve_suppr">
+									<input type="hidden" name="id" value="<?php echo intval( $e->id ); ?>">
+									<button class="button-link button-link-delete">Supprimer</button>
+								</form></td>
 						</tr>
 					<?php endforeach; ?>
 					</tbody>
