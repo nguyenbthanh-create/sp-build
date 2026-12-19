@@ -11,12 +11,13 @@
  *
  * Les photos restent sur le PC qui a servi (IndexedDB du navigateur). Seule exception
  * (19/12/2026) : « ✉ Envoyer » sous une photo l'envoie au site, qui l'expédie par e-mail
- * aux adresses tapées puis efface le fichier (rien n'est gardé en base, ni la photo ni
- * les adresses). Hors connexion, l'envoi attend sur le PC et part au retour du réseau.
+ * à l'adresse tapée puis efface le fichier (rien n'est gardé, ni la photo ni l'adresse).
+ * Une seule adresse par envoi (décision de l'utilisateur du 19/12/2026 : limiter les envois
+ * du site, et RGPD : la page ne mémorise aucune adresse). Hors connexion, l'envoi attend sur le PC et part au retour du réseau.
  *
  * Envoi (admin-ajax, connexion bureau obligatoire) :
  *   sp_photobooth_jeton   donne un nonce frais (la page, gardée hors ligne, n'en a pas de valide)
- *   sp_photobooth_mail    photo (JPEG ≤ 8 Mo) + 1 à 10 adresses → un e-mail par adresse
+ *   sp_photobooth_mail    photo (JPEG ≤ 8 Mo) + 1 adresse → un e-mail
  *
  * Adresses servies avant WordPress (pas de règle de réécriture, pas de page en base) :
  *   /photobooth/                       la page (connexion obligatoire)
@@ -207,7 +208,7 @@ self.addEventListener("fetch", (e) => {
 	// ENVOI D'UNE PHOTO PAR E-MAIL (19/12/2026)
 	// ══════════════════════════════════════════════════════════════
 
-	const MAX_DEST  = 10;
+	const MAX_DEST  = 1; // une seule adresse par envoi
 	const MAX_OCTETS = 8388608; // 8 Mo
 
 	public function ajax_jeton(): void {
@@ -231,7 +232,7 @@ self.addEventListener("fetch", (e) => {
 		}
 		$dests = array_values( $dests );
 		if ( ! $dests ) wp_send_json_error( [ 'code' => 'adresse', 'msg' => 'Aucune adresse.' ], 400 );
-		if ( count( $dests ) > self::MAX_DEST ) wp_send_json_error( [ 'code' => 'adresse', 'msg' => 'Au plus ' . self::MAX_DEST . ' adresses par photo.' ], 400 );
+		if ( count( $dests ) > self::MAX_DEST ) wp_send_json_error( [ 'code' => 'adresse', 'msg' => 'Une seule adresse par envoi.' ], 400 );
 
 		// Plafond du site (Brevo) : tous les e-mails du jour sont comptés par la file d'envoi.
 		if ( class_exists( 'SP_Cal_Mail_Queue' ) && SP_Cal_Mail_Queue::envoyes_aujourdhui() + count( $dests ) > SP_Cal_Mail_Queue::quota_jour() ) {
@@ -293,7 +294,7 @@ self.addEventListener("fetch", (e) => {
 		echo '<h2>Le jour de la fête</h2><ul style="list-style:disc;margin-left:20px">';
 		echo '<li>Le photobooth s\'ouvre <strong>même sans Internet</strong>, sur ce PC, s\'il a été ouvert une fois avant.</li>';
 		echo '<li>Les photos restent <strong>sur le PC</strong>. Pensez à « Tout télécharger » ou à l\'album PDF en fin de soirée.</li>';
-		echo '<li><strong>« ✉ Envoyer »</strong> sous la photo qui vient d\'être prise (ou dans la galerie) : tapez une ou plusieurs adresses, chacune reçoit son e-mail avec la photo. Sans Internet, l\'envoi attend sur le PC et part tout seul au retour de la connexion (le PC doit rester connecté au site). Rien n\'est gardé sur le site.</li>';
+		echo '<li><strong>« ✉ Envoyer »</strong> sous la photo qui vient d\'être prise (ou dans la galerie) : tapez une adresse, elle reçoit un e-mail avec la photo (une seule adresse par envoi, aucune adresse n\'est gardée). Sans Internet, l\'envoi attend sur le PC et part tout seul au retour de la connexion (le PC doit rester connecté au site). Rien n\'est gardé sur le site.</li>';
 		echo '<li>Les photos d\'enfants ne se diffusent qu\'avec l\'accord des parents.</li></ul>';
 		echo '</div></div>';
 	}
