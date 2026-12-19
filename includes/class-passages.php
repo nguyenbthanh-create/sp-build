@@ -66,7 +66,7 @@ class SP_Cal_Passages {
 		add_action( 'template_redirect', [ $this, 'maybe_render_app' ], 1 );
 
 		// Appels de la page du juge : jeton personnel (juges sans compte) ou admin connecté.
-		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'valider' ] as $a ) {
+		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'valider', 'combats' ] as $a ) {
 			add_action( 'wp_ajax_sp_passage_' . $a,        [ $this, 'ajax_' . $a ] );
 			add_action( 'wp_ajax_nopriv_sp_passage_' . $a, [ $this, 'ajax_' . $a ] );
 		}
@@ -1467,6 +1467,7 @@ class SP_Cal_Passages {
 		$wpdb->delete( self::t( 'passage_candidats' ), [ 'passage_id' => $pid ] );
 		$wpdb->delete( self::t( 'passage_juges' ), [ 'passage_id' => $pid ] );
 		$wpdb->delete( self::t( 'passages' ), [ 'id' => $pid ] );
+		for ( $tb = 1; $tb <= self::TABLES_MAX; $tb++ ) delete_option( self::cle_combats( $pid, $tb ) );
 		// L'événement « examen » a été créé par le passage : il part avec lui (sauf s'il porte déjà des présences).
 		if ( $p->event_id && ! $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . $this->db->table_presences_eleves() . ' WHERE event_id = %d', $p->event_id ) ) ) {
 			$wpdb->delete( $this->db->table_events(), [ 'id' => intval( $p->event_id ), 'type' => 'examen' ] );
@@ -1876,6 +1877,160 @@ class SP_Cal_Passages {
 	}
 
 	/** Le président tranche une égalité sur un critère keup (valeur vide = annuler). */
+	// ══════════════════════════════════════════════════════════════════════
+	// TIRAGE DES COMBATS (19/12/2026)
+	// ══════════════════════════════════════════════════════════════════════
+	// Décisions de l'utilisateur : chaque candidat fait 2 combats contre des grades proches
+	// (assaut sans touche : ni poids, ni taille, ni âge) ; un appareil tire pour sa table, le
+	// tirage est enregistré ici et lu par les autres tablettes qui ont choisi le même numéro de
+	// table ; candidats = ceux cochés par le juge qui tire ; « refaire » garde les combats faits ;
+	// une seule note par candidat (épreuve combat), mise après ses combats.
+	// Rangement : une option par passage et par table (pas d'autoload), effacée avec le passage.
+
+	const TABLES_MAX = 12;
+
+	private static function cle_combats( int $pid, int $table ): string {
+		return 'sp_pg_combats_' . $pid . '_' . $table;
+	}
+
+	/**
+	 * Tire les combats des candidats donnés (objets avec id et rang), en tenant compte des
+	 * combats déjà faits (chacun en a besoin de 2 au total).
+	 *  - classement par rang de ceinture, hasard entre ceintures égales ;
+	 *  - ceux qui n'ont encore rien fait : « échelle » 1-2, 1-3, 2-4, …, (n-2)-n, (n-1)-n :
+	 *    2 combats chacun, jamais plus de 2 places d'écart ;
+	 *  - les autres besoins (refaire après un absent) : adversaire le plus proche encore en
+	 *    besoin, sinon le plus proche tout court (combat « en plus » pour lui) ;
+	 *  - ordre de passage : on évite qu'un candidat enchaîne deux combats.
+	 * @return array [ [ 'a' => id, 'b' => id, 'fait' => false, 'bonus' => bool ], … ]
+	 */
+	private static function tirage( array $cands, array $faits ): array {
+		$besoin = [];
+		foreach ( $cands as $c ) $besoin[ intval( $c->id ) ] = 2;
+		$vu = [];
+		$cle = static function ( int $a, int $b ): string { return min( $a, $b ) . '-' . max( $a, $b ); };
+		foreach ( $faits as $f ) {
+			foreach ( [ intval( $f['a'] ), intval( $f['b'] ) ] as $x ) if ( isset( $besoin[ $x ] ) ) $besoin[ $x ] = max( 0, $besoin[ $x ] - 1 );
+			$vu[ $cle( intval( $f['a'] ), intval( $f['b'] ) ) ] = true;
+		}
+		$liste = array_values( $cands );
+		shuffle( $liste );
+		usort( $liste, static function ( $a, $b ) { return intval( $a->rang ) <=> intval( $b->rang ); } ); // tri stable : le hasard reste entre égaux
+		$ids = array_map( static function ( $c ) { return intval( $c->id ); }, $liste );
+		$pos = array_flip( $ids );
+		$paires = [];
+		$ajouter = static function ( int $a, int $b, bool $bonus ) use ( &$paires, &$besoin, &$vu, $cle ) {
+			$paires[] = [ 'a' => $a, 'b' => $b, 'fait' => false, 'bonus' => $bonus ];
+			$besoin[ $a ] = max( 0, $besoin[ $a ] - 1 );
+			if ( ! $bonus ) $besoin[ $b ] = max( 0, $besoin[ $b ] - 1 );
+			$vu[ $cle( $a, $b ) ] = true;
+		};
+
+		// Échelle sur ceux qui n'ont encore fait aucun combat.
+		$g = array_values( array_filter( $ids, static function ( $id ) use ( $besoin ) { return $besoin[ $id ] === 2; } ) );
+		$n = count( $g );
+		if ( $n === 2 ) {
+			$ajouter( $g[0], $g[1], false );
+			$ajouter( $g[0], $g[1], false );
+		} elseif ( $n >= 3 ) {
+			$ajouter( $g[0], $g[1], false );
+			for ( $i = 0; $i + 2 < $n; $i++ ) $ajouter( $g[ $i ], $g[ $i + 2 ], false );
+			$ajouter( $g[ $n - 2 ], $g[ $n - 1 ], false );
+		}
+
+		// Besoins restants.
+		$garde = 0;
+		while ( $garde++ < 200 ) {
+			$a = null;
+			foreach ( $ids as $id ) if ( $besoin[ $id ] > 0 ) { $a = $id; break; }
+			if ( $a === null ) break;
+			$meilleur = null; $score = null; $bonus = false;
+			foreach ( $ids as $id ) {
+				if ( $id === $a ) continue;
+				$sc = abs( $pos[ $id ] - $pos[ $a ] ) * 10 + ( isset( $vu[ $cle( $a, $id ) ] ) ? 1000 : 0 ) + ( $besoin[ $id ] > 0 ? 0 : 100000 );
+				if ( $score === null || $sc < $score ) { $score = $sc; $meilleur = $id; }
+			}
+			if ( $meilleur === null ) break; // seul candidat : pas d'adversaire
+			$bonus = $besoin[ $meilleur ] <= 0;
+			$ajouter( $a, $meilleur, $bonus );
+		}
+
+		// Ordre de passage : essai glouton depuis chaque premier combat possible, on garde
+		// l'ordre où le moins de candidats enchaînent deux combats.
+		$depart = [];
+		if ( $faits ) { $f = end( $faits ); $depart = [ intval( $f['a'] ), intval( $f['b'] ) ]; }
+		$meilleur = null; $pire = null;
+		for ( $d = 0; $d < count( $paires ); $d++ ) {
+			$reste   = $paires;
+			$ordre   = [ $reste[ $d ] ];
+			$suites  = array_intersect( [ $reste[ $d ]['a'], $reste[ $d ]['b'] ], $depart ) ? 1 : 0;
+			array_splice( $reste, $d, 1 );
+			$dernier = [ $ordre[0]['a'], $ordre[0]['b'] ];
+			while ( $reste ) {
+				$choix = 0; $mieux = null;
+				foreach ( $reste as $i => $p ) {
+					$chev = ( in_array( $p['a'], $dernier, true ) ? 1 : 0 ) + ( in_array( $p['b'], $dernier, true ) ? 1 : 0 );
+					if ( $mieux === null || $chev < $mieux ) { $mieux = $chev; $choix = $i; }
+					if ( $chev === 0 ) break;
+				}
+				$suites += $mieux ? 1 : 0;
+				$p = $reste[ $choix ];
+				array_splice( $reste, $choix, 1 );
+				$ordre[] = $p;
+				$dernier = [ $p['a'], $p['b'] ];
+			}
+			if ( $pire === null || $suites < $pire ) { $pire = $suites; $meilleur = $ordre; }
+			if ( $suites === 0 ) break;
+		}
+		return $meilleur ?: [];
+	}
+
+	/**
+	 * Combats d'une table. op = lire | tirer (candidats = ids cochés, garde les combats faits)
+	 * | fait (index, fait = 0/1) | effacer. Lecture toujours permise ; le reste demande la
+	 * notation ouverte.
+	 */
+	public function ajax_combats(): void {
+		[ $p, $juge ] = $this->contexte();
+		$pid   = intval( $p->id );
+		$table = intval( $_POST['table'] ?? 0 );
+		if ( $table < 1 || $table > self::TABLES_MAX ) wp_send_json_error( 'Numéro de table invalide.', 400 );
+		$op  = sanitize_key( $_POST['op'] ?? 'lire' );
+		$cle = self::cle_combats( $pid, $table );
+		$t   = get_option( $cle, null );
+		if ( ! is_array( $t ) ) $t = null;
+
+		if ( $op !== 'lire' ) {
+			if ( $p->statut !== 'ouvert' ) wp_send_json_error( 'La notation n\'est pas ouverte.', 409 );
+			if ( $op === 'tirer' ) {
+				$ids = array_values( array_unique( array_filter( array_map( 'intval', explode( ',', (string) wp_unslash( $_POST['candidats'] ?? '' ) ) ) ) ) );
+				$cands = array_values( array_filter( $this->enrichir( $this->get_candidats( $pid ) ), static function ( $c ) use ( $ids ) {
+					return in_array( intval( $c->id ), $ids, true );
+				} ) );
+				if ( count( $cands ) < 2 ) wp_send_json_error( 'Cochez au moins 2 candidats de votre table.', 400 );
+				$faits = $t ? array_values( array_filter( (array) $t['combats'], static function ( $c ) { return ! empty( $c['fait'] ); } ) ) : [];
+				$t = [
+					'combats' => array_merge( $faits, self::tirage( $cands, $faits ) ),
+					'par'     => $juge ? (string) $juge->nom : 'Administration',
+					'le'      => current_time( 'H:i' ),
+					'version' => time(),
+				];
+				update_option( $cle, $t, false );
+			} elseif ( $op === 'fait' ) {
+				$i = intval( $_POST['index'] ?? -1 );
+				if ( ! $t || ! isset( $t['combats'][ $i ] ) ) wp_send_json_error( 'Tirage changé entre-temps : actualisez.', 409 );
+				$t['combats'][ $i ]['fait'] = ! empty( $_POST['fait'] );
+				update_option( $cle, $t, false );
+			} elseif ( $op === 'effacer' ) {
+				delete_option( $cle );
+				$t = null;
+			} else {
+				wp_send_json_error( 'Action inconnue.', 400 );
+			}
+		}
+		wp_send_json_success( [ 'table' => $table, 'tirage' => $t ] );
+	}
+
 	public function ajax_arbitrer(): void {
 		[ $p, , $peut_valider ] = $this->contexte();
 		if ( ! $peut_valider ) wp_send_json_error( 'Réservé au président de jury.', 403 );

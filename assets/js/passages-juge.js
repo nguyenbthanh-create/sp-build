@@ -33,6 +33,7 @@
 		tri: 'nom', // 'nom' | 'ceinture' (19/12/2026), gardé sur l'appareil
 		resCat: '', resRecherche: '', // filtres de l'onglet Résultats (président)
 		chronoCfg: false,
+		table: 0, tirage: null, tirCharge: false, tirOcc: false, depuisCombats: false, // tirage des combats (19/12/2026)
 		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {},
 		file: [], envoi: false, horsLigne: false, toast: ''
 	};
@@ -175,6 +176,7 @@
 
 		if (S.vue === 'resultats') html += vueResultats();
 		else if (S.vue === 'fiche') html += vueFiche();
+		else if (S.vue === 'combats') html += vueCombats();
 		else html += vueListe();
 
 		html += '<div id="pg-toast" class="pg-toast' + (S.toast ? ' on' : '') + '">' + esc(S.toast) + '</div>';
@@ -264,6 +266,7 @@
 		}
 		if (!enSel) html += '<input type="search" id="pg-recherche" placeholder="Rechercher…" value="' + esc(S.recherche) + '">';
 		html += boutonsTri();
+		if (S.data.moi && aDesCombats()) html += '<button data-act="vue" data-v="combats" class="pg-btn pg-btn-combats">🥊 Combats de ma table' + (S.table ? ' (table ' + S.table + ')' : '') + '</button>';
 		var vis = candidatsFiltres(), tousCoches = vis.length && vis.every(function (c) { return S.sel[c.id]; });
 		html += '<div class="pg-sel-barre">'
 			+ (ns ? '<button data-act="noter-sel" class="pg-btn">▶ Noter la sélection (' + ns + ')</button>' : '<span class="pg-aide">Cochez les candidats qui passent devant votre table.</span>')
@@ -295,7 +298,7 @@
 		var html = '<div class="pg-fiche">'
 			// Barre collée en haut de l'écran (19/12/2026) : le retour à la liste reste toujours à portée.
 			+ '<div class="pg-nav"><button data-act="prec" ' + (S.idx === 0 ? 'disabled' : '') + ' aria-label="Candidat précédent">◀</button>'
-			+ '<button data-act="vue" data-v="liste" class="pg-nav-liste">☰ Retour à la liste <small>' + (S.cat === '*sel' ? 'Ma sélection · ' : '') + (S.idx + 1) + '/' + liste.length + '</small></button>'
+			+ (S.depuisCombats ? '<button data-act="vue" data-v="combats" class="pg-nav-liste">🥊 Retour aux combats</button>' : '<button data-act="vue" data-v="liste" class="pg-nav-liste">☰ Retour à la liste <small>' + (S.cat === '*sel' ? 'Ma sélection · ' : '') + (S.idx + 1) + '/' + liste.length + '</small></button>')
 			+ '<button data-act="suiv" ' + (S.idx >= liste.length - 1 ? 'disabled' : '') + '>▶</button></div>'
 			+ '<div class="pg-cand-tete">' + photo(c, 'pg-photo-xl') + '<h2 class="pg-cand">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</h2></div>'
 			+ '<div class="pg-grades pg-grades-xl">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise)
@@ -464,6 +467,145 @@
 		chMaj(true);
 	}
 
+	// ─── Tirage des combats (19/12/2026) ────────────────────────────────────────
+	// Chaque juge choisit son numéro de table (gardé sur l'appareil). Un appareil tire les
+	// combats de ses candidats cochés ; le tirage est enregistré sur le site (un par table) et
+	// relu toutes les 15 s par les autres tablettes de la même table. Le calcul (2 combats par
+	// candidat, grades proches, pas deux combats de suite) est fait par le serveur.
+	var NB_TABLES = 8;
+
+	function aDesCombats() {
+		return S.data.candidats.some(function (c) { return c.criteres.some(function (k) { return /combat/i.test(k.libelle); }); });
+	}
+	function candParId(id) {
+		for (var i = 0; i < S.data.candidats.length; i++) if (S.data.candidats[i].id === +id) return S.data.candidats[i];
+		return null;
+	}
+
+	function combats(op, params) {
+		if (!S.table || S.tirOcc) return Promise.resolve();
+		S.tirOcc = true;
+		var p = params || {}; p.table = S.table; p.op = op;
+		return post('combats', p).then(function (r) {
+			S.tirOcc = false;
+			if (r.ok) {
+				var avant = JSON.stringify(S.tirage);
+				S.tirage = r.data.tirage; S.tirCharge = true;
+				if (op !== 'lire' || avant !== JSON.stringify(S.tirage)) { if (S.vue === 'combats') rendre(); }
+			} else if (op !== 'lire' || !S.tirCharge) {
+				S.tirCharge = true;
+				afficherToast('⚠️ ' + (r.reseau ? 'Pas de connexion : le tirage a besoin du réseau.' : (r.data || 'Erreur')));
+				if (S.vue === 'combats') rendre();
+			}
+		});
+	}
+	setInterval(function () { if (S.vue === 'combats' && S.table) combats('lire'); }, 15000);
+
+	/** Nombre de combats faits par candidat dans ce tirage, et nombre prévu. */
+	function comptes() {
+		var faits = {}, prevus = {};
+		(S.tirage ? S.tirage.combats : []).forEach(function (cb) {
+			[cb.a, cb.b].forEach(function (x) { prevus[x] = (prevus[x] || 0) + 1; if (cb.fait) faits[x] = (faits[x] || 0) + 1; });
+		});
+		return { faits: faits, prevus: prevus };
+	}
+
+	function combattant(id, cpt, grand) {
+		var c = candParId(id);
+		if (!c) return '<span class="pg-cb-nom">Candidat retiré</span>';
+		var fini = cpt.prevus[id] && cpt.faits[id] >= cpt.prevus[id];
+		return '<button data-act="cb-noter" data-id="' + c.id + '" class="pg-cb-c' + (grand ? ' grand' : '') + '">' + photo(c, grand ? 'pg-photo-xl' : '')
+			+ '<span class="pg-cb-txt"><span class="pg-cb-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</span>'
+			+ '<span class="pg-grades">' + ceinture(c.grade_actuel) + '</span>'
+			+ '<span class="pg-cb-etat' + (fini ? ' fini' : '') + '">' + (fini ? '✏️ Combats finis : à noter' : (cpt.faits[id] || 0) + '/' + (cpt.prevus[id] || 0) + ' combat' + ((cpt.prevus[id] || 0) > 1 ? 's' : '')) + '</span></span></button>';
+	}
+
+	function vueCombats() {
+		var html = '<div class="pg-nav"><button data-act="vue" data-v="liste" class="pg-nav-liste">☰ Retour à la liste</button></div>';
+		html += '<h2 class="pg-cand">🥊 Combats</h2><div class="pg-tables"><span>Ma table :</span>';
+		for (var t = 1; t <= NB_TABLES; t++) html += '<button data-act="cb-table" data-v="' + t + '" class="' + (S.table === t ? 'on' : '') + '">' + t + '</button>';
+		html += '</div>';
+		if (!S.table) return html + '<p class="pg-aide">Choisissez le numéro de votre table : les juges d\'une même table choisissent le même numéro et voient les mêmes combats.</p>';
+		if (!S.tirCharge) return html + '<p class="pg-chargement">Chargement des combats…</p>';
+		var ns = nbSel(), ouvert = S.data.passage.statut === 'ouvert';
+		if (!S.tirage) {
+			html += '<div class="pg-crit"><p>Aucun tirage pour la table ' + S.table + '.</p>'
+				+ (ouvert ? '<button data-act="cb-tirer" class="pg-btn pg-btn-xl"' + (ns < 2 ? ' disabled' : '') + '>🎲 Tirer les combats de ma sélection (' + ns + ')</button>'
+					+ '<p class="pg-aide">' + (ns < 2 ? 'Cochez d\'abord, dans la liste, les candidats de votre table (au moins 2).' : 'Un seul appareil tire pour la table. Chacun fera 2 combats contre des grades proches.') + '</p>'
+					: '<p class="pg-aide">La notation n\'est pas ouverte.</p>')
+				+ '</div>';
+			return html;
+		}
+		var cbs = S.tirage.combats, cpt = comptes(), nFaits = cbs.filter(function (x) { return x.fait; }).length;
+		var cour = -1;
+		for (var i = 0; i < cbs.length; i++) if (!cbs[i].fait) { cour = i; break; }
+		html += '<p class="pg-aide">Tiré par ' + esc(S.tirage.par) + ' à ' + esc(S.tirage.le) + ' · ' + nFaits + '/' + cbs.length + ' combats faits.</p>';
+		if (cour >= 0) {
+			var c = cbs[cour];
+			html += '<div class="pg-cb-cour"><div class="pg-cb-num">Combat ' + (cour + 1) + ' / ' + cbs.length + (c.bonus ? ' <small>(combat en plus pour le second)</small>' : '') + '</div>'
+				+ '<div class="pg-cb-duel">' + combattant(c.a, cpt, true) + '<span class="pg-cb-vs">contre</span>' + combattant(c.b, cpt, true) + '</div>'
+				+ chronoHtml()
+				+ (ouvert ? '<button data-act="cb-fait" data-i="' + cour + '" data-v="1" class="pg-btn pg-btn-xl">✓ Combat fait → suivant</button>' : '')
+				+ '</div>';
+		} else {
+			html += '<div class="pg-bandeau pg-bandeau-ok">✅ Tous les combats de la table sont faits. Pensez à noter l\'épreuve de combat de chaque candidat.</div>';
+		}
+		html += '<ol class="pg-cb-liste">';
+		cbs.forEach(function (x, j) {
+			var A = candParId(x.a), B = candParId(x.b);
+			html += '<li class="' + (x.fait ? 'fait' : '') + (j === cour ? ' cour' : '') + '"><span class="pg-cb-n">' + (j + 1) + '</span>'
+				+ '<span class="pg-cb-paire">' + (A ? esc(A.prenom) + ' ' + esc(A.nom.toUpperCase()) : '?') + ' <i>contre</i> ' + (B ? esc(B.prenom) + ' ' + esc(B.nom.toUpperCase()) : '?') + (x.bonus ? ' <small>(+1)</small>' : '') + '</span>'
+				+ (ouvert ? '<button data-act="cb-fait" data-i="' + j + '" data-v="' + (x.fait ? 0 : 1) + '" class="pg-cb-coche" aria-label="' + (x.fait ? 'Marquer non fait' : 'Marquer fait') + '">' + (x.fait ? '✓' : '○') + '</button>' : '')
+				+ '</li>';
+		});
+		html += '</ol>';
+		html += '<div class="pg-cb-outils"><button data-act="cb-lire" class="pg-btn pg-btn-sec">↻ Actualiser</button>'
+			+ (ouvert ? '<button data-act="cb-tirer" class="pg-btn pg-btn-sec">🎲 Refaire le tirage</button><button data-act="cb-effacer" class="pg-lien">Effacer le tirage</button>' : '')
+			+ '</div><p class="pg-aide">« Refaire » garde les combats faits et retire de la suite les candidats décochés (absent, blessé) : cochez ou décochez d\'abord dans la liste.</p>';
+		return html;
+	}
+
+	function actionCombats(act, b) {
+		if (act === 'cb-table') {
+			S.table = +b.getAttribute('data-v'); ecrire('table', S.table); S.tirage = null; S.tirCharge = false;
+			rendre(); combats('lire'); return;
+		}
+		if (act === 'cb-lire') { combats('lire'); return; }
+		if (act === 'cb-tirer') {
+			var ids = S.data.candidats.filter(function (c) { return S.sel[c.id]; }).map(function (c) { return c.id; });
+			if (ids.length < 2) { afficherToast('⚠️ Cochez au moins 2 candidats dans la liste.'); return; }
+			if (S.tirage && !window.confirm('Refaire le tirage de la table ' + S.table + ' avec vos ' + ids.length + ' candidats cochés ?\nLes combats déjà faits sont gardés ; les autres tablettes de la table verront le nouveau tirage.')) return;
+			b.disabled = true;
+			combats('tirer', { candidats: ids.join(',') }).then(function () { if (S.tirage) afficherToast('🎲 ' + S.tirage.combats.filter(function (x) { return !x.fait; }).length + ' combats tirés.'); });
+			return;
+		}
+		if (act === 'cb-effacer') {
+			if (!window.confirm('Effacer le tirage de la table ' + S.table + ' (combats faits compris) ?')) return;
+			combats('effacer'); return;
+		}
+		if (act === 'cb-fait') {
+			var i = +b.getAttribute('data-i'), f = b.getAttribute('data-v') === '1';
+			if (!S.tirage || !S.tirage.combats[i]) return;
+			S.tirage.combats[i].fait = f;
+			var x = S.tirage.combats[i];
+			if (f) chRaz();
+			rendre();
+			if (f) {
+				var cpt = comptes(), noms = [x.a, x.b].filter(function (id) { return cpt.faits[id] >= cpt.prevus[id]; }).map(function (id) { var c = candParId(id); return c ? c.prenom : ''; });
+				if (noms.length) afficherToast('✏️ ' + noms.join(' et ') + ' : combats finis, à noter.');
+			}
+			S.tirOcc = false;
+			combats('fait', { index: i, fait: f ? 1 : 0 });
+			return;
+		}
+		if (act === 'cb-noter') {
+			var id = +b.getAttribute('data-id'), liste = candidatsFiltres(), k = liste.findIndex(function (c) { return c.id === id; });
+			if (k < 0) { S.cat = S.sel[id] ? '*sel' : ''; S.recherche = ''; liste = candidatsFiltres(); k = liste.findIndex(function (c) { return c.id === id; }); }
+			if (k < 0) return;
+			S.idx = k; S.vue = 'fiche'; S.depuisCombats = true; rendre(); window.scrollTo(0, 0);
+		}
+	}
+
 	// ─── Résultats et validation (président / admin) ────────────────────────────
 	function chargerResultats() {
 		S.resChargement = true; rendre();
@@ -594,7 +736,12 @@
 		if (!b || b.disabled) return;
 		var act = b.getAttribute('data-act'), v = b.getAttribute('data-v'), c, crit, ev;
 
-		if (act === 'vue') { S.vue = v; if (v === 'resultats') chargerResultats(); rendre(); window.scrollTo(0, 0); return; }
+		if (act === 'vue') {
+			if (v !== 'fiche') S.depuisCombats = false;
+			S.vue = v; if (v === 'resultats') chargerResultats(); if (v === 'combats') combats('lire');
+			rendre(); window.scrollTo(0, 0); return;
+		}
+		if (act.indexOf('cb-') === 0) { actionCombats(act, b); return; }
 		if (act === 'cat') { S.cat = v; rendre(); return; }
 		if (act === 'rcat') { S.resCat = v; rendre(); return; }
 		if (act === 'tri') { S.tri = v; ecrire('tri', v); rendre(); return; }
@@ -612,6 +759,7 @@
 		if (act === 'noter-sel') { S.cat = '*sel'; S.idx = 0; S.vue = 'fiche'; rendre(); window.scrollTo(0, 0); return; }
 		if (act === 'ouvrir') {
 			var id = +b.getAttribute('data-id');
+			S.depuisCombats = false;
 			S.idx = candidatsFiltres().findIndex(function (x) { return x.id === id; });
 			S.vue = 'fiche'; rendre(); window.scrollTo(0, 0); return;
 		}
@@ -715,7 +863,8 @@
 	window.addEventListener('popstate', function () {
 		garde = false;
 		if (!S.data) return;
-		if (S.vue === 'fiche' || (S.vue === 'resultats' && S.data.moi)) { S.vue = 'liste'; rendre(); window.scrollTo(0, 0); }
+		if (S.vue === 'fiche' && S.depuisCombats) { S.vue = 'combats'; S.depuisCombats = false; rendre(); window.scrollTo(0, 0); }
+		else if (S.vue === 'fiche' || S.vue === 'combats' || (S.vue === 'resultats' && S.data.moi)) { S.vue = 'liste'; rendre(); window.scrollTo(0, 0); }
 		else afficherToast('↩ Restez sur cette page : utilisez les boutons de l\'écran.');
 	});
 	if (CFG.token) {
@@ -726,6 +875,7 @@
 	S.file = lire('f') || [];
 	S.sel = lire('sel') || {};
 	S.tri = lire('tri') === 'ceinture' ? 'ceinture' : 'nom';
+	S.table = +(lire('table') || 0);
 	if (!CFG.token) S.vue = 'resultats';
 	charger().then(function () {
 		if (S.vue === 'resultats' && S.data) chargerResultats();
