@@ -1825,7 +1825,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
                     if (code === 'nonce') { mailJeton = null; e.essais++; if (e.essais < 3) { ecrireLs(LS_MAILS, file); continue; } }
                     if (code === 'adresse' || code === 'photo') { retirer(`✉ Photo n° ${p.n} non envoyée : ${j.data.msg}`); continue; }
                     // Quota du jour, connexion perdue, session expirée, erreur du serveur : on garde et on réessaiera.
-                    showToast(`✉ Envoi en attente : ${(j && j.data && j.data.msg) || (status ? 'erreur du site (' + status + ')' : 'pas de connexion')}.`, 5000);
+                    showToast(`✉ Envoi en attente : ${((j && j.data && j.data.msg) || (status ? 'erreur du site (' + status + ')' : 'pas de connexion')).replace(/\.$/, '')}.`, 5000);
                     break;
                 }
             } catch (err) {
