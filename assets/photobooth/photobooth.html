@@ -1703,6 +1703,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
             if (!resultOverlay.classList.contains('hidden')) state.resultTimeout = setTimeout(hideResult, 1500);
         }
         function validerMail() {
+            if (!mailPhotoId || mailModal.classList.contains('hidden')) return; // fenêtre fermée : rien à envoyer
             const adr = mailInput.value.trim();
             if (!adr) { erreurMail('Tapez une adresse.'); return; }
             if (/[\s,;]/.test(adr)) { erreurMail('Une seule adresse par envoi.'); return; }
