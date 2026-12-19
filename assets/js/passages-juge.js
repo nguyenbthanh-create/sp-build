@@ -30,6 +30,9 @@
 		data: null, erreur: '',
 		vue: 'liste', idx: 0, cat: '', recherche: '',
 		sel: {}, // candidats cochés par ce juge (« devant ma table »), gardés sur l'appareil
+		tri: 'nom', // 'nom' | 'ceinture' (19/12/2026), gardé sur l'appareil
+		resCat: '', resRecherche: '', // filtres de l'onglet Résultats (président)
+		chronoCfg: false,
 		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {},
 		file: [], envoi: false, horsLigne: false, toast: ''
 	};
@@ -159,7 +162,7 @@
 		if (!S.data.moi) S.vue = 'resultats';
 		var p = S.data.passage, html = '';
 
-		html += '<header class="pg-top"><div class="pg-top-txt"><div class="pg-titre">' + esc(p.titre) + '</div>'
+		html += '<header class="pg-top' + (S.vue === 'fiche' ? ' pg-top-libre' : '') + '"><div class="pg-top-txt"><div class="pg-titre">' + esc(p.titre) + '</div>'
 			+ '<div class="pg-sous">' + esc(p.date_fr) + (S.data.moi ? ' · ' + esc(S.data.moi.nom) + (S.data.moi.president ? ' · président' : '') : ' · administration') + '</div></div>'
 			+ '<div id="pg-sync" class="pg-sync"></div></header>';
 
@@ -208,11 +211,41 @@
 	function sauverSel() { ecrire('sel', S.sel); }
 	function candidatsFiltres() {
 		var q = S.recherche.trim();
-		if (S.cat === '*sel') return S.data.candidats.filter(function (c) { return S.sel[c.id]; });
-		return S.data.candidats.filter(function (c) {
+		if (S.cat === '*sel') return trier(S.data.candidats.filter(function (c) { return S.sel[c.id]; }));
+		return trier(S.data.candidats.filter(function (c) {
 			if (S.cat && c.categorie !== S.cat) return false;
 			return !q || spTrouve(c.prenom + ' ' + c.nom, q);
-		});
+		}));
+	}
+
+	// Tri par couleur de ceinture (19/12/2026) : catégorie, puis rang de la ceinture actuelle
+	// dans le Parcours (rang fourni par le serveur), puis nom (ordre d'arrivée du serveur).
+	var ORDRE_CAT = { 'Baby': 0, 'Enfant': 1, 'Ado/adulte': 2 };
+	function ordreCat(c) { return ORDRE_CAT.hasOwnProperty(c.categorie) ? ORDRE_CAT[c.categorie] : 9; }
+	function trier(l) {
+		if (S.tri !== 'ceinture') return l;
+		return l.map(function (c, i) { return [c, i]; }).sort(function (a, b) {
+			return (ordreCat(a[0]) - ordreCat(b[0])) || ((a[0].rang == null ? -1 : a[0].rang) - (b[0].rang == null ? -1 : b[0].rang)) || (a[1] - b[1]);
+		}).map(function (x) { return x[0]; });
+	}
+	function boutonsTri() {
+		return '<div class="pg-tri"><span>Trier :</span>'
+			+ '<button data-act="tri" data-v="nom" class="' + (S.tri !== 'ceinture' ? 'on' : '') + '">Nom</button>'
+			+ '<button data-act="tri" data-v="ceinture" class="' + (S.tri === 'ceinture' ? 'on' : '') + '">Ceinture</button></div>';
+	}
+	/** Titre de groupe quand la liste est triée par ceinture (catégorie + ceinture actuelle). */
+	function groupe(c, prec) {
+		if (S.tri !== 'ceinture') return '';
+		var k = c.categorie + '|' + (c.grade_actuel || '');
+		if (prec && k === prec.categorie + '|' + (prec.grade_actuel || '')) return '';
+		return '<li class="pg-groupe">' + ceinture(c.grade_actuel || 'Sans grade') + (c.categorie ? ' <small>' + esc(c.categorie) + '</small>' : '') + '</li>';
+	}
+
+	// Petite photo de la fiche adhérent (19/12/2026), initiales sinon.
+	function photo(c, cls) {
+		if (c.photo) return '<span class="pg-photo ' + cls + '"><img src="' + esc(c.photo) + '" alt="" loading="lazy" style="' + esc(c.photo_style || 'object-fit:cover') + '"></span>';
+		var ini = (String(c.prenom || '').charAt(0) + String(c.nom || '').charAt(0)).toUpperCase();
+		return '<span class="pg-photo pg-photo-ini ' + cls + '">' + esc(ini) + '</span>';
 	}
 
 	function vueListe() {
@@ -230,6 +263,7 @@
 			html += '</div>';
 		}
 		if (!enSel) html += '<input type="search" id="pg-recherche" placeholder="Rechercher…" value="' + esc(S.recherche) + '">';
+		html += boutonsTri();
 		var vis = candidatsFiltres(), tousCoches = vis.length && vis.every(function (c) { return S.sel[c.id]; });
 		html += '<div class="pg-sel-barre">'
 			+ (ns ? '<button data-act="noter-sel" class="pg-btn">▶ Noter la sélection (' + ns + ')</button>' : '<span class="pg-aide">Cochez les candidats qui passent devant votre table.</span>')
@@ -238,10 +272,12 @@
 			+ (ns ? '<button data-act="decocher-tout" class="pg-lien">Tout décocher</button>' : '')
 			+ '</span></div>';
 		html += '</div><ul class="pg-liste">';
-		vis.forEach(function (c) {
+		vis.forEach(function (c, i) {
 			var n = progres(c), t = c.criteres.length, coche = !!S.sel[c.id];
+			html += groupe(c, vis[i - 1]);
 			html += '<li class="' + (coche ? 'sel' : '') + '"><button data-act="cocher" data-id="' + c.id + '" class="pg-case" role="checkbox" aria-checked="' + coche + '" aria-label="Cocher ' + esc(c.prenom + ' ' + c.nom) + '">' + (coche ? '☑' : '☐') + '</button>'
 				+ '<button data-act="ouvrir" data-id="' + c.id + '" class="pg-ligne">'
+				+ photo(c, '')
 				+ '<span class="pg-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + (c.alerte_age ? ' <span class="pg-alerte-mini">⚠</span>' : '') + '</span>'
 				+ '<span class="pg-grades">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise) + '</span>'
 				+ '<span class="pg-prog' + (t && n === t ? ' fini' : '') + '">' + (S.data.moi ? n + '/' + t : '') + '</span>'
@@ -257,10 +293,11 @@
 		if (S.idx >= liste.length) S.idx = liste.length - 1;
 		var c = liste[S.idx], ev = mesEvals(c.id), ro = lecture();
 		var html = '<div class="pg-fiche">'
-			+ '<div class="pg-nav"><button data-act="prec" ' + (S.idx === 0 ? 'disabled' : '') + '>◀</button>'
-			+ '<button data-act="vue" data-v="liste" class="pg-nav-liste">' + (S.cat === '*sel' ? 'Ma sélection' : 'Liste') + ' · ' + (S.idx + 1) + '/' + liste.length + '</button>'
+			// Barre collée en haut de l'écran (19/12/2026) : le retour à la liste reste toujours à portée.
+			+ '<div class="pg-nav"><button data-act="prec" ' + (S.idx === 0 ? 'disabled' : '') + ' aria-label="Candidat précédent">◀</button>'
+			+ '<button data-act="vue" data-v="liste" class="pg-nav-liste">☰ Retour à la liste <small>' + (S.cat === '*sel' ? 'Ma sélection · ' : '') + (S.idx + 1) + '/' + liste.length + '</small></button>'
 			+ '<button data-act="suiv" ' + (S.idx >= liste.length - 1 ? 'disabled' : '') + '>▶</button></div>'
-			+ '<h2 class="pg-cand">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</h2>'
+			+ '<div class="pg-cand-tete">' + photo(c, 'pg-photo-xl') + '<h2 class="pg-cand">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</h2></div>'
 			+ '<div class="pg-grades pg-grades-xl">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise)
 			+ (c.mode === 'poom' ? ' <span class="pg-tag">notes /10</span>' : '') + '</div>';
 		if (c.alerte_age) html += '<div class="pg-alerte">⚠ Trop jeune de ' + c.alerte_age + ' an' + (c.alerte_age > 1 ? 's' : '') + ' pour ce grade (âge conseillé du Parcours).</div>';
@@ -270,6 +307,7 @@
 			var e = ev[k.cle];
 			html += '<section class="pg-crit"><div class="pg-crit-lib"><strong>' + esc(k.libelle) + '</strong>'
 				+ (k.detail ? '<span>' + esc(k.detail) + '</span>' : '') + '</div>';
+			if (/combat/i.test(k.libelle)) html += chronoHtml();
 			if (k.type === 'mesure') {
 				var mv = e && e.valeur != null ? e.valeur : '';
 				html += '<div class="pg-mesure"><input type="number" inputmode="decimal" min="0" step="any" data-act="mesure" data-crit="' + esc(k.cle) + '" value="' + esc(mv) + '"' + (ro ? ' disabled' : '') + '>'
@@ -322,6 +360,110 @@
 		return t.length ? 'Vos notes : ' + t.join(' · ') : '';
 	}
 
+	// ─── Chronomètre de combat (19/12/2026) ─────────────────────────────────────
+	// Affiché dans toute épreuve dont le nom contient « combat ». Réglages (durée d'un round,
+	// nombre de rounds, repos) gardés sur l'appareil pour tous les passages. Compte à rebours,
+	// bip et vibration à chaque fin de round et de repos. Indépendant du candidat affiché :
+	// changer de fiche ne l'arrête pas.
+	var CH_CLE = 'sp_pg_chrono';
+	var CH = { duree: 90, rounds: 1, repos: 30, phase: 'pret', round: 1, restant: 90000, fin: 0, marche: false };
+	(function () {
+		try {
+			var c = JSON.parse(localStorage.getItem(CH_CLE)) || {};
+			if (c.duree) CH.duree = c.duree; if (c.rounds) CH.rounds = c.rounds; if (c.repos != null) CH.repos = c.repos;
+		} catch (e) {}
+		CH.restant = CH.duree * 1000;
+	})();
+	var CH_BORNES = { duree: [15, 600, 15], rounds: [1, 5, 1], repos: [0, 300, 15] };
+	var chTimer = null, audio = null;
+
+	function mmss(ms) {
+		var s = Math.max(0, Math.ceil(ms / 1000));
+		return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+	}
+	function chPhaseLib() {
+		if (CH.phase === 'fini') return 'Terminé';
+		if (CH.phase === 'repos') return 'Repos';
+		return CH.rounds > 1 ? 'Round ' + CH.round + '/' + CH.rounds : 'Combat';
+	}
+	function chronoHtml() {
+		var cfg = '';
+		if (S.chronoCfg) {
+			cfg = '<div class="pg-ch-cfg">' + [['duree', 'Durée d\'un round', mmss(CH.duree * 1000)], ['rounds', 'Rounds', CH.rounds], ['repos', 'Repos entre rounds', mmss(CH.repos * 1000)]].map(function (l) {
+				return '<div class="pg-ch-reg"><span>' + l[1] + '</span><button data-act="ch-reg" data-k="' + l[0] + '" data-d="-1" aria-label="Moins">−</button><b>' + l[2] + '</b><button data-act="ch-reg" data-k="' + l[0] + '" data-d="1" aria-label="Plus">+</button></div>';
+			}).join('') + '</div>';
+		}
+		return '<div id="pg-chrono" class="pg-chrono ' + CH.phase + (CH.marche ? ' marche' : '') + '">'
+			+ '<div class="pg-ch-haut"><span id="pg-ch-ph" class="pg-ch-ph">⏱ ' + chPhaseLib() + '</span>'
+			+ '<span id="pg-ch-t" class="pg-ch-t">' + mmss(CH.restant) + '</span></div>'
+			+ '<div class="pg-ch-btns">'
+			+ (CH.phase === 'fini' ? '' : '<button data-act="ch-go" class="pg-ch-go">' + (CH.marche ? '⏸ Pause' : (CH.phase === 'pret' && CH.restant === CH.duree * 1000 ? '▶ Démarrer' : '▶ Reprendre')) + '</button>')
+			+ '<button data-act="ch-raz">↺ Remise à zéro</button>'
+			+ '<button data-act="ch-cfg" class="' + (S.chronoCfg ? 'on' : '') + '" aria-label="Réglages du chronomètre">⚙</button></div>'
+			+ cfg + '</div>';
+	}
+	function chMaj(complet) {
+		var el = document.getElementById('pg-chrono');
+		if (!el) return;
+		if (complet) { el.outerHTML = chronoHtml(); return; }
+		var t = document.getElementById('pg-ch-t');
+		if (t) t.textContent = mmss(CH.restant);
+	}
+	function bip(long) {
+		try {
+			if (!audio) return;
+			var o = audio.createOscillator(), g = audio.createGain();
+			o.frequency.value = long ? 660 : 880; o.connect(g); g.connect(audio.destination);
+			g.gain.setValueAtTime(0.35, audio.currentTime);
+			o.start(); o.stop(audio.currentTime + (long ? 1.2 : 0.4));
+		} catch (e) {}
+		try { if (navigator.vibrate) navigator.vibrate(long ? [400, 150, 400] : 300); } catch (e) {}
+	}
+	function chTick() {
+		if (!CH.marche) return;
+		CH.restant = CH.fin - Date.now();
+		if (CH.restant > 0) { chMaj(false); return; }
+		// Fin d'une phase
+		if (CH.phase !== 'repos' && CH.round < CH.rounds) {
+			bip(false);
+			if (CH.repos > 0) { CH.phase = 'repos'; CH.restant = CH.repos * 1000; }
+			else { CH.round++; CH.restant = CH.duree * 1000; }
+			CH.fin = Date.now() + CH.restant;
+		} else if (CH.phase === 'repos') {
+			bip(false);
+			CH.phase = 'combat'; CH.round++; CH.restant = CH.duree * 1000; CH.fin = Date.now() + CH.restant;
+		} else {
+			bip(true);
+			CH.phase = 'fini'; CH.marche = false; CH.restant = 0;
+			clearInterval(chTimer); chTimer = null;
+		}
+		chMaj(true);
+	}
+	function chRaz() {
+		CH.marche = false; CH.phase = 'pret'; CH.round = 1; CH.restant = CH.duree * 1000;
+		clearInterval(chTimer); chTimer = null;
+	}
+	function chAction(act, b) {
+		if (act === 'ch-go') {
+			if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+			if (audio && audio.state === 'suspended') { try { audio.resume(); } catch (e) {} }
+			if (CH.marche) { CH.marche = false; CH.restant = CH.fin - Date.now(); clearInterval(chTimer); chTimer = null; }
+			else {
+				if (CH.phase === 'pret') CH.phase = 'combat';
+				CH.marche = true; CH.fin = Date.now() + CH.restant;
+				clearInterval(chTimer); chTimer = setInterval(chTick, 200);
+			}
+		} else if (act === 'ch-raz') chRaz();
+		else if (act === 'ch-cfg') S.chronoCfg = !S.chronoCfg;
+		else if (act === 'ch-reg') {
+			var k = b.getAttribute('data-k'), bo = CH_BORNES[k];
+			CH[k] = Math.max(bo[0], Math.min(bo[1], CH[k] + bo[2] * +b.getAttribute('data-d')));
+			try { localStorage.setItem(CH_CLE, JSON.stringify({ duree: CH.duree, rounds: CH.rounds, repos: CH.repos })); } catch (e) {}
+			if (!CH.marche) chRaz();
+		}
+		chMaj(true);
+	}
+
 	// ─── Résultats et validation (président / admin) ────────────────────────────
 	function chargerResultats() {
 		S.resChargement = true; rendre();
@@ -363,11 +505,34 @@
 			+ '<p class="pg-aide">Juges : ' + S.res.juges.map(function (j) { return esc(j.nom) + (j.president ? ' (président)' : ''); }).join(', ')
 			+ '. Keup : avis majoritaire par critère, égalité tranchée par le président ; admis sans « Non acquis » et avec au plus un « À revoir ». Poom : moyenne ≥ ' + nb(p.poom_seuil) + '/10 et aucune épreuve sous ' + nb(p.poom_plancher) + '/10.</p>';
 
-		S.res.candidats.forEach(function (c) {
+		// Filtres du président (19/12/2026) : catégorie, recherche, tri par ceinture. La validation
+		// porte toujours sur tous les candidats, affichés ou non.
+		var rcats = [];
+		S.res.candidats.forEach(function (c) { if (c.categorie && rcats.indexOf(c.categorie) === -1) rcats.push(c.categorie); });
+		if (S.resCat && rcats.indexOf(S.resCat) === -1) S.resCat = '';
+		html += '<div class="pg-filtres">';
+		if (rcats.length > 1) {
+			html += '<div class="pg-chips"><button data-act="rcat" data-v="" class="' + (!S.resCat ? 'on' : '') + '">Toutes</button>';
+			rcats.forEach(function (k) { html += '<button data-act="rcat" data-v="' + esc(k) + '" class="' + (S.resCat === k ? 'on' : '') + '">' + esc(k) + '</button>'; });
+			html += '</div>';
+		}
+		html += '<input type="search" id="pg-res-recherche" placeholder="Rechercher un candidat…" value="' + esc(S.resRecherche) + '">' + boutonsTri() + '</div>';
+		var rq = S.resRecherche.trim();
+		var rvis = trier(S.res.candidats.filter(function (c) {
+			if (S.resCat && c.categorie !== S.resCat) return false;
+			return !rq || spTrouve(c.prenom + ' ' + c.nom, rq);
+		}));
+		if (rvis.length < S.res.candidats.length) {
+			html += '<p class="pg-aide">' + rvis.length + ' candidat' + (rvis.length > 1 ? 's' : '') + ' affiché' + (rvis.length > 1 ? 's' : '') + ' sur ' + S.res.candidats.length + '.</p>';
+		}
+		if (!rvis.length) html += '<p class="pg-vide">Aucun candidat ne correspond.</p>';
+
+		rvis.forEach(function (c, i) {
+			if (S.tri === 'ceinture') html += groupe(c, rvis[i - 1]).replace('<li class="pg-groupe">', '<div class="pg-groupe">').replace(/<\/li>$/, '</div>');
 			var r = c.resultat, d = S.decisions[c.id] || {}, ouv = !!S.ouverts[c.id];
 			var desacc = r.criteres.some(function (l) { return l.desaccord || l.statut === 'egalite'; });
 			html += '<div class="pg-res' + (r.proposition === 'incomplet' ? ' incomplet' : '') + '">'
-				+ '<button class="pg-res-ligne" data-act="deplier" data-id="' + c.id + '">'
+				+ '<button class="pg-res-ligne" data-act="deplier" data-id="' + c.id + '">' + photo(c, '')
 				+ '<span class="pg-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + (c.alerte_age ? ' <span class="pg-alerte-mini">⚠ ' + c.alerte_age + ' an' + (c.alerte_age > 1 ? 's' : '') + '</span>' : '') + (desacc ? ' <span class="pg-desacc">≠</span>' : '') + '</span>'
 				+ '<span class="pg-grades">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise) + '</span>'
 				+ '<span class="pg-prop ' + PROP[r.proposition][1] + '">' + PROP[r.proposition][0] + (r.moyenne != null ? ' · ' + nb(r.moyenne) : '') + '</span></button>';
@@ -431,6 +596,9 @@
 
 		if (act === 'vue') { S.vue = v; if (v === 'resultats') chargerResultats(); rendre(); window.scrollTo(0, 0); return; }
 		if (act === 'cat') { S.cat = v; rendre(); return; }
+		if (act === 'rcat') { S.resCat = v; rendre(); return; }
+		if (act === 'tri') { S.tri = v; ecrire('tri', v); rendre(); return; }
+		if (act.indexOf('ch-') === 0) { chAction(act, b); return; }
 		if (act === 'cocher') {
 			var cid = +b.getAttribute('data-id');
 			if (S.sel[cid]) delete S.sel[cid]; else S.sel[cid] = 1;
@@ -521,18 +689,43 @@
 	});
 
 	root.addEventListener('input', function (e) {
-		if (e.target.id === 'pg-recherche') {
-			S.recherche = e.target.value;
+		if (e.target.id === 'pg-recherche' || e.target.id === 'pg-res-recherche') {
+			var idc = e.target.id;
+			if (idc === 'pg-recherche') S.recherche = e.target.value; else S.resRecherche = e.target.value;
 			var pos = e.target.selectionStart;
 			rendre();
-			var el = document.getElementById('pg-recherche');
+			var el = document.getElementById(idc);
 			if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (x) {} }
 		}
 	});
 
+	// ─── Flèche « retour » du navigateur (19/12/2026) ───────────────────────────
+	// Par réflexe, le juge revenait à la liste avec la flèche du navigateur, ce qui quittait la
+	// page (et obligeait à rescanner le QR code). Une étape d'historique « garde » est posée au
+	// premier toucher (les navigateurs l'exigent) : la flèche ramène alors de la fiche à la liste
+	// (ou des résultats à la notation) sans quitter la page, puis la garde est reposée au toucher
+	// suivant. En dernier recours, le navigateur demande confirmation avant de quitter.
+	var garde = false;
+	function armerGarde() {
+		if (garde || !window.history || !history.pushState) return;
+		try { history.pushState({ pg: 'garde' }, ''); garde = true; } catch (x) {}
+	}
+	document.addEventListener('click', armerGarde, true);
+	document.addEventListener('touchend', armerGarde, true);
+	window.addEventListener('popstate', function () {
+		garde = false;
+		if (!S.data) return;
+		if (S.vue === 'fiche' || (S.vue === 'resultats' && S.data.moi)) { S.vue = 'liste'; rendre(); window.scrollTo(0, 0); }
+		else afficherToast('↩ Restez sur cette page : utilisez les boutons de l\'écran.');
+	});
+	if (CFG.token) {
+		window.addEventListener('beforeunload', function (e) { e.preventDefault(); e.returnValue = ''; return ''; });
+	}
+
 	// ─── Démarrage ──────────────────────────────────────────────────────────────
 	S.file = lire('f') || [];
 	S.sel = lire('sel') || {};
+	S.tri = lire('tri') === 'ceinture' ? 'ceinture' : 'nom';
 	if (!CFG.token) S.vue = 'resultats';
 	charger().then(function () {
 		if (S.vue === 'resultats' && S.data) chargerResultats();

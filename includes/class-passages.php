@@ -333,7 +333,67 @@ class SP_Cal_Passages {
 				'unite'        => $ep->unite,
 			];
 		}
-		return ( $cat === 'Baby' && $epreuves ) ? $epreuves : array_merge( $programme, $epreuves );
+		if ( $cat === 'Baby' && $epreuves ) return $epreuves;
+		return self::ordonner( $programme, $epreuves );
+	}
+
+	/**
+	 * Ordre de la fiche du juge (retour du passage du 19/12/2026) :
+	 *  - une épreuve « Kibon » réunit bras et jambes : quand elle s'applique au candidat, les
+	 *    lignes Bras et Jambes du Parcours ne sont plus notées (elles restent dans le programme
+	 *    affiché à l'élève) ;
+	 *  - une épreuve dont le nom contient « poomsae » (poomsae tiré) se place juste sous le
+	 *    poomsae du grade ; les autres épreuves suivent dans leur ordre.
+	 */
+	private static function ordonner( array $programme, array $epreuves ): array {
+		$kibon = false;
+		foreach ( $epreuves as $e ) if ( preg_match( '/kibon/iu', (string) $e['libelle'] ) ) $kibon = true;
+		if ( $kibon ) {
+			$programme = array_values( array_filter( $programme, static function ( $p ) {
+				return ! in_array( $p['cle'], [ 'p:tech_bras', 'p:tech_jambes' ], true );
+			} ) );
+		}
+		$poom = []; $autres = [];
+		foreach ( $epreuves as $e ) {
+			if ( preg_match( '/poomsae/iu', (string) $e['libelle'] ) ) $poom[] = $e; else $autres[] = $e;
+		}
+		$out = []; $place = false;
+		foreach ( $programme as $p ) {
+			$out[] = $p;
+			if ( $p['cle'] === 'p:poomsae' ) { $out = array_merge( $out, $poom ); $place = true; }
+		}
+		if ( ! $place ) $out = array_merge( $poom, $out );
+		return array_merge( $out, $autres );
+	}
+
+	/**
+	 * Compléments d'affichage des candidats pour l'écran du juge et du président :
+	 * rang de la ceinture actuelle dans la chaîne du Parcours (tri par couleur) et petite photo
+	 * de la fiche adhérent (usage interne au jury : pas de diffusion, le droit à l'image n'entre
+	 * pas en jeu), avec son recadrage.
+	 */
+	private function enrichir( array $cands ): array {
+		global $wpdb;
+		if ( ! $cands ) return $cands;
+		$ids  = implode( ',', array_unique( array_map( 'intval', array_column( $cands, 'eleve_id' ) ) ) );
+		$els  = [];
+		foreach ( $wpdb->get_results( 'SELECT * FROM ' . $this->db->table_eleves() . " WHERE id IN ($ids)" ) as $el ) $els[ intval( $el->id ) ] = $el;
+		$chaines = [];
+		foreach ( $cands as $c ) {
+			$cat = (string) $c->categorie;
+			if ( ! isset( $chaines[ $cat ] ) ) $chaines[ $cat ] = $this->chaine( $cat );
+			$c->rang        = trim( (string) $c->grade_actuel ) === '' ? -1 : self::position( $chaines[ $cat ], (string) $c->grade_actuel );
+			$c->photo       = '';
+			$c->photo_style = '';
+			$el = $els[ intval( $c->eleve_id ) ] ?? null;
+			if ( $el && ! empty( $el->photo_url ) ) {
+				$aid = attachment_url_to_postid( $el->photo_url );
+				$url = $aid ? wp_get_attachment_image_url( $aid, 'medium' ) : '';
+				$c->photo = esc_url_raw( $url ?: $el->photo_url );
+				if ( class_exists( 'SP_Cal_Carte' ) ) $c->photo_style = SP_Cal_Carte::style_photo( $el );
+			}
+		}
+		return $cands;
 	}
 
 	/** Programme d'un grade du Parcours : [ [ 'cle', 'libelle', 'detail' ], … ] (champs vides ignorés). */
@@ -478,7 +538,7 @@ class SP_Cal_Passages {
 	/** Résultats de tous les candidats d'un passage (écran de validation). */
 	private function resultats( $passage ): array {
 		global $wpdb;
-		$cands = $this->get_candidats( intval( $passage->id ) );
+		$cands = $this->enrichir( $this->get_candidats( intval( $passage->id ) ) );
 		$noms  = [];
 		foreach ( $this->get_juges( intval( $passage->id ) ) as $j ) $noms[ intval( $j->id ) ] = $j->nom;
 
@@ -619,6 +679,9 @@ class SP_Cal_Passages {
 			'mode'         => $c->mode,
 			'alerte_age'   => intval( $c->alerte_age ),
 			'criteres'     => $c->criteres,
+			'rang'         => isset( $c->rang ) ? intval( $c->rang ) : -1,
+			'photo'        => (string) ( $c->photo ?? '' ),
+			'photo_style'  => (string) ( $c->photo_style ?? '' ),
 		];
 	}
 
@@ -1732,7 +1795,7 @@ class SP_Cal_Passages {
 	public function ajax_data(): void {
 		[ $p, $juge, $peut_valider ] = $this->contexte();
 		global $wpdb;
-		$cands = $this->get_candidats( intval( $p->id ) );
+		$cands = $this->enrichir( $this->get_candidats( intval( $p->id ) ) );
 		$mes   = [];
 		if ( $juge && $cands ) {
 			$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . self::t( 'passage_evaluations' ) . ' WHERE juge_id = %d', intval( $juge->id ) ) );
