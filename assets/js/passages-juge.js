@@ -520,6 +520,14 @@
 			+ '<span class="pg-cb-etat' + (fini ? ' fini' : '') + '">' + (fini ? '✏️ Combats finis : à noter' : (cpt.faits[id] || 0) + '/' + (cpt.prevus[id] || 0) + ' combat' + ((cpt.prevus[id] || 0) > 1 ? 's' : '')) + '</span></span></button>';
 	}
 
+	/** Nom cliquable dans la liste des combats (ouvre la fiche pour noter), ✏️ quand ses combats sont finis. */
+	function nomCombat(id, cpt) {
+		var c = candParId(id);
+		if (!c) return '?';
+		var fini = cpt.prevus[id] && cpt.faits[id] >= cpt.prevus[id];
+		return '<button data-act="cb-noter" data-id="' + c.id + '" class="pg-cb-lien' + (fini ? ' fini' : '') + '">' + (fini ? '✏️ ' : '') + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</button>';
+	}
+
 	function vueCombats() {
 		var html = '<div class="pg-nav"><button data-act="vue" data-v="liste" class="pg-nav-liste">☰ Retour à la liste</button></div>';
 		html += '<h2 class="pg-cand">🥊 Combats</h2><div class="pg-tables"><span>Ma table :</span>';
@@ -552,9 +560,8 @@
 		}
 		html += '<ol class="pg-cb-liste">';
 		cbs.forEach(function (x, j) {
-			var A = candParId(x.a), B = candParId(x.b);
 			html += '<li class="' + (x.fait ? 'fait' : '') + (j === cour ? ' cour' : '') + '"><span class="pg-cb-n">' + (j + 1) + '</span>'
-				+ '<span class="pg-cb-paire">' + (A ? esc(A.prenom) + ' ' + esc(A.nom.toUpperCase()) : '?') + ' <i>contre</i> ' + (B ? esc(B.prenom) + ' ' + esc(B.nom.toUpperCase()) : '?') + (x.bonus ? ' <small>(+1)</small>' : '') + '</span>'
+				+ '<span class="pg-cb-paire">' + nomCombat(x.a, cpt) + ' <i>contre</i> ' + nomCombat(x.b, cpt) + (x.bonus ? ' <small>(+1)</small>' : '') + '</span>'
 				+ (ouvert ? '<button data-act="cb-fait" data-i="' + j + '" data-v="' + (x.fait ? 0 : 1) + '" class="pg-cb-coche" aria-label="' + (x.fait ? 'Marquer non fait' : 'Marquer fait') + '">' + (x.fait ? '✓' : '○') + '</button>' : '')
 				+ '</li>';
 		});

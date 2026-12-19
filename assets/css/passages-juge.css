@@ -193,3 +193,6 @@ input:disabled, textarea:disabled { opacity: .6; }
 .pg-cb-coche { min-width: 44px; min-height: 40px; border-radius: 10px; background: var(--carte2); border: 1px solid var(--bord); font-size: 18px; font-weight: 700; }
 .pg-cb-liste li.fait .pg-cb-coche { color: var(--ok); }
 .pg-cb-outils { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.pg-cb-lien { background: none; border: 0; padding: 4px 0; text-align: left; color: var(--txt); font-weight: 600; text-decoration: underline; text-decoration-color: rgba(255,255,255,.25); }
+.pg-cb-lien.fini { color: #fbbf24; }
+.pg-cb-liste li.fait .pg-cb-lien.fini { opacity: 1; }
