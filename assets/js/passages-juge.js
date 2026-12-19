@@ -489,7 +489,7 @@
 		return post('combats', p).then(function (r) {
 			S.tirOcc = false;
 			if (r.ok) {
-				var avant = JSON.stringify(S.tirage);
+				var avant = S.tirCharge ? JSON.stringify(S.tirage) : '';
 				S.tirage = r.data.tirage; S.tirCharge = true;
 				if (op !== 'lire' || avant !== JSON.stringify(S.tirage)) { if (S.vue === 'combats') rendre(); }
 			} else if (op !== 'lire' || !S.tirCharge) {
