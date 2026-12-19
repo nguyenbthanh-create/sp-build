@@ -282,6 +282,7 @@ Check your Browserslist config to be sure that your targets are set up correctly
                 <!-- Photo qui vient d'être prise -->
                 <div id="resultOverlay" class="absolute inset-0 bg-black hidden items-center justify-center z-30">
                     <img id="resultImg" alt="Photo qui vient d'être prise" class="w-full h-full object-contain">
+                    <button id="resultMailBtn" type="button" class="absolute bottom-4 left-1/2 -translate-x-1/2 px-5 py-3 rounded-full bg-sky-600 hover:bg-sky-500 text-white text-base font-semibold shadow-xl shadow-black/50 border border-white/20 transition active:scale-95">✉ Envoyer par e-mail</button>
                 </div>
 
                 <div id="countdownOverlay" class="absolute inset-0 bg-slate-950/30 hidden flex-col items-center justify-center z-20">
@@ -471,7 +472,10 @@ Check your Browserslist config to be sure that your targets are set up correctly
                     <button id="lightboxDeleteBtn" type="button" class="px-3.5 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-sm font-medium transition">Supprimer</button>
                     <button id="lightboxAlbumBtn" type="button" class="px-3.5 py-2 rounded-xl text-sm font-medium border transition"></button>
                 </div>
+                <div class="flex items-center gap-2">
+                <button id="lightboxMailBtn" type="button" class="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-sm font-semibold transition active:scale-95">✉ Envoyer</button>
                 <button id="lightboxDownloadBtn" type="button" class="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold shadow-lg shadow-red-600/25 transition active:scale-95">Télécharger</button>
+                </div>
             </div>
         </div>
     </div>
@@ -487,6 +491,36 @@ Check your Browserslist config to be sure that your targets are set up correctly
             </div>
         </div>
     </div>
+
+    <!-- Envoi par e-mail (19/12/2026) -->
+    <div id="mailModal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-5 shadow-2xl flex flex-col gap-3 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center gap-3">
+                <img id="mailThumb" alt="" class="w-28 aspect-video object-cover rounded-lg bg-slate-800">
+                <div>
+                    <h3 id="mailTitle" class="text-base font-semibold text-white">Envoyer la photo</h3>
+                    <p class="text-xs text-slate-400">Chaque adresse reçoit son propre e-mail avec la photo : les destinataires ne se voient pas.</p>
+                </div>
+            </div>
+            <label for="mailInput" class="text-sm font-medium text-slate-300">Adresses e-mail <span class="text-slate-500 font-normal">(plusieurs : séparez par une virgule ou un espace)</span></label>
+            <textarea id="mailInput" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="prenom.nom@exemple.fr, autre@exemple.fr" class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 text-base focus:outline-none focus:ring-2 focus:ring-sky-500"></textarea>
+            <p id="mailErreur" class="hidden text-sm text-red-400"></p>
+            <div id="mailRecentsBloc" class="hidden flex flex-col gap-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Adresses déjà saisies aujourd'hui</span>
+                    <button id="mailOublierBtn" type="button" class="text-xs text-slate-500 hover:text-red-300 underline">Oublier ces adresses</button>
+                </div>
+                <div id="mailRecents" class="flex flex-wrap gap-1.5"></div>
+            </div>
+            <p class="text-xs text-amber-300/80">Photos d'enfants : seulement avec l'accord des parents.</p>
+            <p id="mailHorsLigne" class="hidden text-xs text-slate-400">Pas de connexion : l'e-mail attendra sur ce PC et partira tout seul au retour d'Internet.</p>
+            <div class="flex items-center justify-end gap-2 pt-1">
+                <button id="mailCancelBtn" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium transition">Annuler</button>
+                <button id="mailOkBtn" type="button" class="px-5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition">✉ Envoyer</button>
+            </div>
+        </div>
+    </div>
+    <button id="mailFileBadge" type="button" title="Réessayer maintenant" class="hidden fixed bottom-4 left-4 z-40 px-3 py-2 rounded-full bg-slate-900/95 border border-sky-700 text-sky-200 text-xs font-semibold shadow-lg"></button>
 
     <!-- Progression de l'album -->
     <div id="progressModal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
@@ -1634,6 +1668,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
             renderGallery();
 
             // Montre la photo prise pendant quelques secondes
+            state.lastPhotoId = photo.id;
             resultImg.src = photo.url;
             resultOverlay.classList.replace('hidden', 'flex');
             state.resultTimeout = setTimeout(hideResult, 3500);
@@ -1642,6 +1677,166 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
             showToast(`Photo n° ${n} enregistrée ${amb().emoji}`);
             return photo;
         }
+
+        // ---------- Envoi par e-mail (19/12/2026) ----------
+        // La photo part au site (admin-ajax, connexion du bureau), qui l'envoie à chaque adresse puis
+        // l'efface. File d'attente sur le PC : sans réseau, l'envoi repart tout seul au retour d'Internet.
+        const LS_MAILS = 'pbNoelClaira.mails';
+        const LS_ADRESSES = 'pbNoelClaira.adresses';
+        const AJAX = new URL('../wp-admin/admin-ajax.php', location.href).href;
+        const MAIL_MAX = 10;
+        const mailModal = $('mailModal'), mailInput = $('mailInput'), mailErreur = $('mailErreur'), mailFileBadge = $('mailFileBadge');
+        let mailPhotoId = null, mailEnCours = false, mailJeton = null;
+
+        const lireLs = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+        const ecrireLs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+        const jourIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+        const RE_MAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/;
+
+        function adressesDuJour() {
+            const a = lireLs(LS_ADRESSES, null);
+            return a && a.jour === jourIso() && Array.isArray(a.liste) ? a.liste : [];
+        }
+        function retenirAdresses(liste) {
+            const toutes = adressesDuJour();
+            liste.forEach(x => { if (!toutes.some(y => y.toLowerCase() === x.toLowerCase())) toutes.unshift(x); });
+            ecrireLs(LS_ADRESSES, { jour: jourIso(), liste: toutes.slice(0, 60) });
+        }
+        function lireSaisie() {
+            const vus = new Set(), ok = [], mauvaises = [];
+            mailInput.value.split(/[\s,;]+/).filter(Boolean).forEach(x => {
+                const k = x.toLowerCase();
+                if (vus.has(k)) return;
+                vus.add(k);
+                (RE_MAIL.test(x) ? ok : mauvaises).push(x);
+            });
+            return { ok, mauvaises };
+        }
+        function erreurMail(t) { mailErreur.textContent = t || ''; mailErreur.classList.toggle('hidden', !t); }
+
+        function rendreRecents() {
+            const liste = adressesDuJour(), saisie = lireSaisie().ok.map(x => x.toLowerCase());
+            $('mailRecentsBloc').classList.toggle('hidden', !liste.length);
+            const box = $('mailRecents');
+            box.innerHTML = '';
+            liste.forEach(a => {
+                const on = saisie.includes(a.toLowerCase());
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = `px-2.5 py-1 rounded-full text-xs border transition ${on ? 'bg-sky-600 border-sky-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-sky-600'}`;
+                b.textContent = (on ? '✓ ' : '+ ') + a;
+                b.addEventListener('click', () => {
+                    const r = lireSaisie(), k = a.toLowerCase();
+                    const reste = r.ok.concat(r.mauvaises).filter(x => x.toLowerCase() !== k);
+                    if (!on) reste.push(a);
+                    mailInput.value = reste.join(', ') + (reste.length ? ', ' : '');
+                    erreurMail('');
+                    rendreRecents();
+                    mailInput.focus();
+                });
+                box.appendChild(b);
+            });
+        }
+
+        function ouvrirMail(id) {
+            const p = state.photos.find(x => x.id === id);
+            if (!p) { showToast('Photo introuvable.'); return; }
+            clearTimeout(state.resultTimeout);
+            mailPhotoId = id;
+            $('mailThumb').src = p.url;
+            $('mailTitle').textContent = `Envoyer la photo n° ${p.n} par e-mail`;
+            $('mailHorsLigne').classList.toggle('hidden', navigator.onLine !== false);
+            mailInput.value = '';
+            erreurMail('');
+            rendreRecents();
+            showModal(mailModal, true);
+            setTimeout(() => mailInput.focus(), 50);
+        }
+        function fermerMail() {
+            showModal(mailModal, false);
+            mailPhotoId = null;
+            if (!resultOverlay.classList.contains('hidden')) state.resultTimeout = setTimeout(hideResult, 1500);
+        }
+        function validerMail() {
+            const r = lireSaisie();
+            if (r.mauvaises.length) { erreurMail(`Adresse à corriger : ${r.mauvaises.join(', ')}`); return; }
+            if (!r.ok.length) { erreurMail('Tapez au moins une adresse.'); return; }
+            if (r.ok.length > MAIL_MAX) { erreurMail(`Au plus ${MAIL_MAX} adresses par photo.`); return; }
+            const file = lireLs(LS_MAILS, []);
+            file.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, photoId: mailPhotoId, dests: r.ok, essais: 0 });
+            ecrireLs(LS_MAILS, file);
+            retenirAdresses(r.ok);
+            fermerMail();
+            hideResult();
+            rendreBadgeMail();
+            showToast(navigator.onLine === false ? '✉ Pas de connexion : l\'e-mail partira au retour d\'Internet.' : `✉ Envoi à ${r.ok.length} adresse(s)…`);
+            traiterFileMail();
+        }
+
+        function rendreBadgeMail() {
+            const n = lireLs(LS_MAILS, []).length;
+            mailFileBadge.classList.toggle('hidden', n === 0);
+            mailFileBadge.textContent = mailEnCours ? `✉ Envoi… (${n} en attente)` : `✉ ${n} e-mail${n > 1 ? 's' : ''} en attente — réessayer`;
+        }
+
+        async function postAjax(fd) {
+            const r = await fetch(AJAX, { method: 'POST', body: fd, credentials: 'same-origin' });
+            let j = null;
+            try { j = await r.json(); } catch (e) { /* page de connexion ou erreur du serveur */ }
+            return { status: r.status, j };
+        }
+        async function jeton() {
+            if (mailJeton) return mailJeton;
+            const fd = new FormData();
+            fd.append('action', 'sp_photobooth_jeton');
+            const { j } = await postAjax(fd);
+            if (j && j.success) return (mailJeton = j.data.nonce);
+            return null;
+        }
+
+        async function traiterFileMail() {
+            if (mailEnCours || navigator.onLine === false) { rendreBadgeMail(); return; }
+            let file = lireLs(LS_MAILS, []);
+            if (!file.length) { rendreBadgeMail(); return; }
+            mailEnCours = true;
+            rendreBadgeMail();
+            try {
+                while (file.length) {
+                    const e = file[0];
+                    const p = state.photos.find(x => x.id === e.photoId);
+                    const retirer = (msg) => { file = lireLs(LS_MAILS, []).filter(x => x.id !== e.id); ecrireLs(LS_MAILS, file); if (msg) showToast(msg, 5000); rendreBadgeMail(); };
+                    if (!p) { retirer('✉ Envoi annulé : la photo a été supprimée.'); continue; }
+                    const nonce = await jeton();
+                    if (!nonce) { showToast('✉ Envoi en attente : reconnectez-vous au site (bureau) pour envoyer les e-mails.', 6000); break; }
+                    const fd = new FormData();
+                    fd.append('action', 'sp_photobooth_mail');
+                    fd.append('nonce', nonce);
+                    fd.append('destinataires', e.dests.join(','));
+                    fd.append('nom', photoFilename(p));
+                    fd.append('titre', [settings.line1, settings.line2].map(x => (x || '').trim()).filter(Boolean).join(' — '));
+                    fd.append('photo', p.blob, photoFilename(p));
+                    const { status, j } = await postAjax(fd);
+                    if (j && j.success) {
+                        const ech = j.data.echecs || [];
+                        retirer(ech.length ? `✉ Photo n° ${p.n} envoyée, sauf à : ${ech.join(', ')}` : `✉ Photo n° ${p.n} envoyée à ${j.data.envoyes} adresse(s).`);
+                        continue;
+                    }
+                    const code = j && j.data && j.data.code;
+                    if (code === 'nonce') { mailJeton = null; e.essais++; if (e.essais < 3) { ecrireLs(LS_MAILS, file); continue; } }
+                    if (code === 'adresse' || code === 'photo') { retirer(`✉ Photo n° ${p.n} non envoyée : ${j.data.msg}`); continue; }
+                    // Quota du jour, connexion perdue, session expirée, erreur du serveur : on garde et on réessaiera.
+                    showToast(`✉ Envoi en attente : ${(j && j.data && j.data.msg) || (status ? 'erreur du site (' + status + ')' : 'pas de connexion')}.`, 5000);
+                    break;
+                }
+            } catch (err) {
+                console.error(err); // réseau coupé pendant l'envoi : on réessaiera
+            } finally {
+                mailEnCours = false;
+                rendreBadgeMail();
+            }
+        }
+        window.addEventListener('online', () => { mailJeton = null; traiterFileMail(); });
+        setInterval(traiterFileMail, 60000);
 
         // ---------- Galerie ----------
 
@@ -2208,10 +2403,21 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
             showToast('Galerie vidée');
         });
 
+        $('resultMailBtn').addEventListener('click', e => { e.stopPropagation(); if (state.lastPhotoId) ouvrirMail(state.lastPhotoId); });
+        $('lightboxMailBtn').addEventListener('click', () => { const id = state.selectedPhotoId; if (!id) return; closeLightbox(); ouvrirMail(id); });
+        $('mailCancelBtn').addEventListener('click', fermerMail);
+        $('mailOkBtn').addEventListener('click', validerMail);
+        mailModal.addEventListener('click', e => { if (e.target === mailModal) fermerMail(); });
+        mailInput.addEventListener('input', () => { erreurMail(''); rendreRecents(); });
+        mailInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); validerMail(); } });
+        $('mailOublierBtn').addEventListener('click', () => { try { localStorage.removeItem(LS_ADRESSES); } catch (e) {} rendreRecents(); });
+        mailFileBadge.addEventListener('click', () => { mailJeton = null; traiterFileMail(); });
+
         // Clavier et télécommande de présentation
         window.addEventListener('keydown', e => {
-            const modalOpen = !lightboxModal.classList.contains('hidden') || !confirmModal.classList.contains('hidden') || !progressModal.classList.contains('hidden');
+            const modalOpen = !lightboxModal.classList.contains('hidden') || !confirmModal.classList.contains('hidden') || !progressModal.classList.contains('hidden') || !mailModal.classList.contains('hidden');
             if (e.code === 'Escape') {
+                if (!mailModal.classList.contains('hidden')) { fermerMail(); return; }
                 if (!lightboxModal.classList.contains('hidden')) closeLightbox();
                 if (state.isCountingDown) cancelCountdown();
                 hideResult();
@@ -2255,6 +2461,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
             renderGallery();
             if (saved.length) showToast(`${saved.length} photo(s) retrouvée(s) de la session précédente.`);
             if (!state.db) showToast('Attention : les photos ne seront pas conservées si la page est rechargée.', 6000);
+            rendreBadgeMail();
+            setTimeout(traiterFileMail, 3000); // envois restés en attente à la dernière fermeture
         })();
     })();
     </script>

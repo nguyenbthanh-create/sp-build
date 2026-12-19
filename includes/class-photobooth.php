@@ -9,8 +9,14 @@
  * pour qu'elle s'ouvre aussi sans Internet, et un manifeste la rend installable
  * comme une application (icône sur le bureau du PC).
  *
- * Les photos restent sur le PC qui a servi (IndexedDB du navigateur) : rien n'est
- * envoyé au site.
+ * Les photos restent sur le PC qui a servi (IndexedDB du navigateur). Seule exception
+ * (19/12/2026) : « ✉ Envoyer » sous une photo l'envoie au site, qui l'expédie par e-mail
+ * aux adresses tapées puis efface le fichier (rien n'est gardé en base, ni la photo ni
+ * les adresses). Hors connexion, l'envoi attend sur le PC et part au retour du réseau.
+ *
+ * Envoi (admin-ajax, connexion bureau obligatoire) :
+ *   sp_photobooth_jeton   donne un nonce frais (la page, gardée hors ligne, n'en a pas de valide)
+ *   sp_photobooth_mail    photo (JPEG ≤ 8 Mo) + 1 à 10 adresses → un e-mail par adresse
  *
  * Adresses servies avant WordPress (pas de règle de réécriture, pas de page en base) :
  *   /photobooth/                       la page (connexion obligatoire)
@@ -36,6 +42,8 @@ class SP_Cal_Photobooth {
 	private function __construct() {
 		add_action( 'init', [ $this, 'maybe_servir' ], 1 );
 		add_action( 'admin_menu', [ $this, 'register_menu' ], 21 );
+		add_action( 'wp_ajax_sp_photobooth_jeton', [ $this, 'ajax_jeton' ] );
+		add_action( 'wp_ajax_sp_photobooth_mail', [ $this, 'ajax_mail' ] );
 	}
 
 	/** Chemin de base du site (« / » ou « /sous-dossier/ »). */
@@ -196,6 +204,74 @@ self.addEventListener("fetch", (e) => {
 	}
 
 	// ══════════════════════════════════════════════════════════════
+	// ENVOI D'UNE PHOTO PAR E-MAIL (19/12/2026)
+	// ══════════════════════════════════════════════════════════════
+
+	const MAX_DEST  = 10;
+	const MAX_OCTETS = 8388608; // 8 Mo
+
+	public function ajax_jeton(): void {
+		if ( ! self::peut() ) wp_send_json_error( [ 'code' => 'droit', 'msg' => 'Réservé au bureau : reconnectez-vous.' ], 403 );
+		wp_send_json_success( [ 'nonce' => wp_create_nonce( 'sp_photobooth_mail' ) ] );
+	}
+
+	public function ajax_mail(): void {
+		if ( ! self::peut() ) wp_send_json_error( [ 'code' => 'droit', 'msg' => 'Réservé au bureau : reconnectez-vous.' ], 403 );
+		if ( ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['nonce'] ?? '' ) ), 'sp_photobooth_mail' ) ) {
+			wp_send_json_error( [ 'code' => 'nonce', 'msg' => 'Session expirée.' ], 403 );
+		}
+
+		// Adresses : séparées par virgule, point-virgule ou espace ; doublons retirés.
+		$brut  = preg_split( '/[\s,;]+/', (string) wp_unslash( $_POST['destinataires'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		$dests = [];
+		foreach ( $brut as $a ) {
+			$a = sanitize_email( $a );
+			if ( $a === '' || ! is_email( $a ) ) wp_send_json_error( [ 'code' => 'adresse', 'msg' => 'Adresse e-mail invalide.' ], 400 );
+			$dests[ strtolower( $a ) ] = $a;
+		}
+		$dests = array_values( $dests );
+		if ( ! $dests ) wp_send_json_error( [ 'code' => 'adresse', 'msg' => 'Aucune adresse.' ], 400 );
+		if ( count( $dests ) > self::MAX_DEST ) wp_send_json_error( [ 'code' => 'adresse', 'msg' => 'Au plus ' . self::MAX_DEST . ' adresses par photo.' ], 400 );
+
+		// Plafond du site (Brevo) : tous les e-mails du jour sont comptés par la file d'envoi.
+		if ( class_exists( 'SP_Cal_Mail_Queue' ) && SP_Cal_Mail_Queue::envoyes_aujourdhui() + count( $dests ) > SP_Cal_Mail_Queue::quota_jour() ) {
+			wp_send_json_error( [ 'code' => 'quota', 'msg' => 'Plafond d\'e-mails du jour atteint : l\'envoi repartira demain.' ], 429 );
+		}
+
+		$fic = $_FILES['photo'] ?? null;
+		if ( ! $fic || ! empty( $fic['error'] ) || ! is_uploaded_file( $fic['tmp_name'] ) ) wp_send_json_error( [ 'code' => 'photo', 'msg' => 'Photo non reçue.' ], 400 );
+		if ( $fic['size'] > self::MAX_OCTETS ) wp_send_json_error( [ 'code' => 'photo', 'msg' => 'Photo trop lourde.' ], 400 );
+		$info = @getimagesize( $fic['tmp_name'] );
+		if ( ! $info || ( $info[2] ?? 0 ) !== IMAGETYPE_JPEG ) wp_send_json_error( [ 'code' => 'photo', 'msg' => 'La photo doit être un JPEG.' ], 400 );
+
+		$nom = sanitize_file_name( (string) wp_unslash( $_POST['nom'] ?? '' ) );
+		if ( ! preg_match( '/\.jpe?g$/i', $nom ) ) $nom = 'photo-claira.jpg';
+		$titre = trim( wp_strip_all_tags( (string) wp_unslash( $_POST['titre'] ?? '' ) ) );
+		$titre = mb_substr( preg_replace( '/\s+/', ' ', $titre ), 0, 90 );
+
+		// Copie au bon nom dans un dossier temporaire propre à cet envoi, effacé ensuite.
+		$dossier = trailingslashit( get_temp_dir() ) . 'sp-photobooth-' . wp_generate_password( 12, false );
+		if ( ! wp_mkdir_p( $dossier ) ) wp_send_json_error( [ 'code' => 'serveur', 'msg' => 'Dossier temporaire indisponible.' ], 500 );
+		$chemin = $dossier . '/' . $nom;
+		if ( ! @move_uploaded_file( $fic['tmp_name'], $chemin ) ) { @rmdir( $dossier ); wp_send_json_error( [ 'code' => 'serveur', 'msg' => 'Photo non enregistrée.' ], 500 ); }
+
+		$club  = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
+		$sujet = '📸 Votre photo' . ( $titre !== '' ? ' — ' . $titre : '' );
+		$corps = "Bonjour,\n\nVoici votre photo prise au photobooth du " . $club . ( $titre !== '' ? ' (' . $titre . ')' : '' ) . ".\nElle est en pièce jointe.\n\nMerci et à bientôt !\n" . $club . "\n";
+
+		$ok = 0; $echecs = [];
+		foreach ( $dests as $a ) { // un e-mail par adresse : personne ne voit les autres destinataires
+			if ( wp_mail( $a, $sujet, $corps, [ 'Content-Type: text/plain; charset=UTF-8' ], [ $chemin ] ) ) $ok++;
+			else $echecs[] = $a;
+		}
+		@unlink( $chemin );
+		@rmdir( $dossier );
+
+		if ( ! $ok ) wp_send_json_error( [ 'code' => 'envoi', 'msg' => 'Le site n\'a pas pu envoyer l\'e-mail.' ], 500 );
+		wp_send_json_success( [ 'envoyes' => $ok, 'echecs' => $echecs ] );
+	}
+
+	// ══════════════════════════════════════════════════════════════
 	// ADMINISTRATION : une page qui donne le lien et le mode d'emploi
 	// ══════════════════════════════════════════════════════════════
 
@@ -216,7 +292,8 @@ self.addEventListener("fetch", (e) => {
 		echo '<li>Autorisez la caméra quand le navigateur le demande.</li></ol>';
 		echo '<h2>Le jour de la fête</h2><ul style="list-style:disc;margin-left:20px">';
 		echo '<li>Le photobooth s\'ouvre <strong>même sans Internet</strong>, sur ce PC, s\'il a été ouvert une fois avant.</li>';
-		echo '<li>Les photos restent <strong>sur le PC</strong> (rien n\'est envoyé au site). Pensez à « Tout télécharger » ou à l\'album PDF en fin de soirée.</li>';
+		echo '<li>Les photos restent <strong>sur le PC</strong>. Pensez à « Tout télécharger » ou à l\'album PDF en fin de soirée.</li>';
+		echo '<li><strong>« ✉ Envoyer »</strong> sous la photo qui vient d\'être prise (ou dans la galerie) : tapez une ou plusieurs adresses, chacune reçoit son e-mail avec la photo. Sans Internet, l\'envoi attend sur le PC et part tout seul au retour de la connexion (le PC doit rester connecté au site). Rien n\'est gardé sur le site.</li>';
 		echo '<li>Les photos d\'enfants ne se diffusent qu\'avec l\'accord des parents.</li></ul>';
 		echo '</div></div>';
 	}
