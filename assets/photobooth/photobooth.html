@@ -2352,7 +2352,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 
         // Clic dans l'image (souris sans fil cachée) = déclencheur
         viewfinder.addEventListener('click', e => {
-            if (e.target.closest('button')) return;
+            if (e.target.closest('button') || e.target.closest('#mailModal')) return; // fenêtre d'envoi posée dans le viseur en plein écran
             if (!resultOverlay.classList.contains('hidden')) { hideResult(); return; }
             triggerCapture();
         });
@@ -2412,6 +2412,13 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         mailInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); validerMail(); } });
         $('mailOublierBtn').addEventListener('click', () => { try { localStorage.removeItem(LS_ADRESSES); } catch (e) {} rendreRecents(); });
         mailFileBadge.addEventListener('click', () => { mailJeton = null; traiterFileMail(); });
+        // Plein écran (19/12/2026) : seul le viseur est affiché ; la fenêtre d'envoi, les messages et la
+        // pastille d'attente y sont déplacés le temps du plein écran, sinon ils restent invisibles.
+        function placerCouches() {
+            const hote = document.fullscreenElement || document.body;
+            [mailModal, toast, mailFileBadge].forEach(el => { if (el.parentNode !== hote) hote.appendChild(el); });
+        }
+        document.addEventListener('fullscreenchange', placerCouches);
 
         // Clavier et télécommande de présentation
         window.addEventListener('keydown', e => {
