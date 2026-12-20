@@ -2,8 +2,11 @@
 /**
  * Passages de grade — module de notation (spécification validée le 03/10/2026, EVOLUTION.md).
  *
- * Principe : le programme du grade visé dans TKD Parcours EST la grille d'examen (poomsae,
- * technique de bras, technique de jambes), complété par des épreuves transverses libres.
+ * Principe : le programme de TKD Parcours EST la grille d'examen (poomsae, technique de bras,
+ * technique de jambes), complété par des épreuves transverses libres. Depuis le 20/12/2026, c'est
+ * la fiche du grade ACTUEL (celui qui précède le grade visé) : une fiche contient ce qu'on apprend
+ * en portant le grade pour passer le suivant (règle de l'utilisateur du 04/12/2026, comme les
+ * cartes de révision). Avant, la fiche du grade visé donnait un poomsae d'avance.
  * Trois moments au lieu des 7 étapes de l'ancien module Jury :
  *   1. Préparer (wp-admin, un seul écran) : date, candidats (alerte d'âge, jamais bloquante),
  *      juges (entraîneurs + adhérents Poom/Dan), président, réglages Poom.
@@ -266,6 +269,16 @@ class SP_Cal_Passages {
 	}
 
 	/**
+	 * Fiche dont on lit le programme de l'examen d'un grade visé : celle du grade qui le précède
+	 * dans la chaîne (le grade actuel), null si le grade visé est absent ou le premier.
+	 */
+	private function fiche_examen( string $cat, string $grade_vise ): ?array {
+		$ch = $this->chaine( $cat );
+		$i  = self::position( $ch, $grade_vise );
+		return $i > 0 ? $ch[ $i - 1 ] : null;
+	}
+
+	/**
 	 * Grade visé par défaut : le grade suivant dans le Parcours ; un élève sans grade vise le
 	 * deuxième de la chaîne (le premier est la ceinture de départ). '' si inconnu ou si le
 	 * suivant est un Dan (examen hors club).
@@ -311,7 +324,7 @@ class SP_Cal_Passages {
 	 */
 	private function grille( string $cat, string $grade_vise ): array {
 		$programme = [];
-		$g         = $this->entree_grade( $cat, $grade_vise );
+		$g         = $this->fiche_examen( $cat, $grade_vise );
 		foreach ( $g ? self::programme( $g ) : [] as $p ) {
 			$programme[] = $p + [ 'type' => 'niveaux', 'seuil_acquis' => null, 'seuil_revoir' => null, 'unite' => '' ];
 		}
@@ -594,6 +607,7 @@ class SP_Cal_Passages {
 			$i = trim( (string) $el->grade ) === '' ? 0 : self::position( $ch, (string) $el->grade );
 			if ( $i >= 0 && isset( $ch[ $i + 1 ] ) ) {
 				$g = $ch[ $i + 1 ];
+				$f = $ch[ $i ]; // fiche du grade actuel : programme à présenter pour passer $g (20/12/2026)
 				if ( self::est_dan( $g['grade'] ) ) {
 					$out['prochain'] = [ 'grade' => $g['grade'], 'dan' => true ];
 				} else {
@@ -601,8 +615,8 @@ class SP_Cal_Passages {
 					$out['prochain'] = [
 						'grade'      => $g['grade'],
 						'dan'        => false,
-						'programme'  => $baby ? [] : array_map( static fn( $p ) => [ 'libelle' => $p['libelle'], 'detail' => $p['detail'] ], self::programme( $g ) ),
-						'video_url'  => $baby ? '' : esc_url_raw( $g['video_url'] ),
+						'programme'  => $baby ? [] : array_map( static fn( $p ) => [ 'libelle' => $p['libelle'], 'detail' => $p['detail'] ], self::programme( $f ) ),
+						'video_url'  => $baby ? '' : esc_url_raw( $f['video_url'] ),
 						'min_age'    => $g['min_age'],
 						// Écart d'âge positif = encore trop jeune (information, jamais bloquant).
 						'ans_avant'  => ( $g['min_age'] !== null && $age !== null ) ? max( 0, $g['min_age'] - $age ) : 0,
@@ -650,7 +664,7 @@ class SP_Cal_Passages {
 				}
 				$crits[] = $c;
 			}
-			$g_vise = $this->entree_grade( (string) $cand->categorie, (string) $cand->grade_vise );
+			$g_vise = $this->fiche_examen( (string) $cand->categorie, (string) $cand->grade_vise );
 			$out['retour'] = [
 				'date_fr'      => self::date_fr( $p->date ),
 				'grade_vise'   => $cand->grade_vise,
