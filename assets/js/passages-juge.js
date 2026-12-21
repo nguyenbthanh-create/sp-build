@@ -794,8 +794,12 @@
 			prevenir('envoyer', { candidats: ids.join(',') }).then(function (d) {
 				S.prevEnvoi = false;
 				if (d && d.bilan) {
-					S.prevSel = {};
-					afficherToast('✉ ' + d.bilan.candidats + ' candidat(s) prévenu(s)' + (d.bilan.en_file ? ' (' + d.bilan.en_file + ' e-mail(s) en file d\'envoi)' : '') + (d.bilan.echecs ? ' · ⚠️ ' + d.bilan.echecs + ' échec(s)' : ''));
+					// Restent cochés : les candidats choisis qui ne sont toujours pas prévenus (échec), pour réessayer.
+					var garder = {};
+					d.candidats.forEach(function (c) { if (S.prevSel[c.id] && !c.prevenu) garder[c.id] = 1; });
+					S.prevSel = garder;
+					afficherToast('✉ ' + d.bilan.candidats + ' candidat(s) prévenu(s)' + (d.bilan.en_file ? ' (' + d.bilan.en_file + ' e-mail(s) en file d\'envoi)' : '')
+						+ (d.bilan.echecs ? ' · ⚠️ ' + d.bilan.echecs + ' échec(s)' + (d.bilan.erreur ? ' : ' + d.bilan.erreur : '') : ''));
 				}
 				rendre();
 			});

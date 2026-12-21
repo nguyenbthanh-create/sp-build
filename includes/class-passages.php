@@ -2217,7 +2217,7 @@ class SP_Cal_Passages {
 	/** [ sujet, corps HTML ] de l'e-mail d'un candidat. */
 	private static function mail_resultat( array $c, $p ): array {
 		$club  = get_option( 'blogname', 'Club' );
-		$date  = self::date_fr( $p->date );
+		$date  = mb_strtolower( self::date_fr( $p->date ) );
 		$qui   = $c['prenom'] . ' ' . mb_strtoupper( $c['nom'] );
 		$admis = $c['decision'] === 'admis';
 		$sujet = '[' . $club . '] Passage de grade du ' . $date . ( $admis ? ' : félicitations !' : '' );
@@ -2253,7 +2253,7 @@ class SP_Cal_Passages {
 	/** Version texte courte d'un e-mail, pour l'aperçu de l'écran du président. */
 	private static function apercu_mail( array $c, $p ): array {
 		[ $sujet, $corps ] = self::mail_resultat( $c, $p );
-		$txt = preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( [ '</div>', '</p>', '</li>' ], "\n", preg_replace( '#<head.*?</head>#s', '', $corps ) ) ) );
+		$txt = preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( [ '</h1>', '</div>', '</p>', '</li>' ], "\n", preg_replace( '#<head.*?</head>#s', '', $corps ) ) ) );
 		return [ 'sujet' => $sujet, 'texte' => trim( $txt ) ];
 	}
 
@@ -2280,7 +2280,7 @@ class SP_Cal_Passages {
 				}
 			}
 			if ( ! $envois ) wp_send_json_error( 'Aucune adresse e-mail pour les candidats choisis.', 400 );
-			$r = class_exists( 'SP_Cal_Mail_Queue' ) ? SP_Cal_Mail_Queue::envoyer_lot( $envois, 'Résultats passage du ' . self::date_fr( $p->date ) ) : [ 'envoyes' => 0, 'en_file' => 0, 'echecs' => [ '*' => 'File d\'envoi absente' ] ];
+			$r = class_exists( 'SP_Cal_Mail_Queue' ) ? SP_Cal_Mail_Queue::envoyer_lot( $envois, 'Résultats passage du ' . mb_strtolower( self::date_fr( $p->date ) ) ) : [ 'envoyes' => 0, 'en_file' => 0, 'echecs' => [ '*' => 'File d\'envoi absente' ] ];
 			// « Prévenu » si au moins une adresse du candidat est partie ou en file.
 			$rates = [];
 			foreach ( array_keys( $r['echecs'] ?? [] ) as $d ) foreach ( $par_dest[ $d ] ?? [] as $cid ) $rates[ $cid ] = ( $rates[ $cid ] ?? 0 ) + 1;
@@ -2294,7 +2294,8 @@ class SP_Cal_Passages {
 				$ok++;
 			}
 			update_option( self::cle_prevenus( $pid ), $prev, false );
-			$bilan = [ 'candidats' => $ok, 'envoyes' => intval( $r['envoyes'] ?? 0 ), 'en_file' => intval( $r['en_file'] ?? 0 ), 'echecs' => count( $r['echecs'] ?? [] ) ];
+			$bilan = [ 'candidats' => $ok, 'envoyes' => intval( $r['envoyes'] ?? 0 ), 'en_file' => intval( $r['en_file'] ?? 0 ), 'echecs' => count( $r['echecs'] ?? [] ),
+				'erreur' => $r['echecs'] ? (string) reset( $r['echecs'] ) : '' ];
 			$liste = $this->liste_prevenir( $p );
 		}
 
