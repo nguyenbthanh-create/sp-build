@@ -61,7 +61,7 @@ class SP_Cal_Passages {
 		SP_Cal_Schema::enregistrer( 'Passages de grade', [ __CLASS__, 'maybe_create_tables' ] );
 		add_action( 'admin_menu', [ $this, 'register_menu' ], 20 );
 
-		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques', 'juge_suppr', 'kibon' ] as $a ) {
+		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques', 'juge_suppr', 'kibon', 'poomtire' ] as $a ) {
 			add_action( 'admin_post_sp_passage_' . $a, [ $this, 'handle_' . $a ] );
 		}
 
@@ -757,11 +757,12 @@ class SP_Cal_Passages {
 			'valide'    => [ 'error', 'Ce passage est validé : rouvrez-le d\'abord pour le modifier.' ],
 			'juge_suppr' => [ 'success', 'Juge retiré du passage. Son lien ne fonctionne plus.' ],
 			'kibon_ok'  => [ 'success', 'Bras et Jambes regroupés dans Kibon : %s.' ],
+			'poomtire_ok' => [ 'success', 'Poomsae tiré retiré : %s.' ],
 			'rem_ok'    => [ 'success', 'Remarques enregistrées. Elles apparaissent sur l\'écran du président, les feuilles remplies et l\'appli du candidat.' ],
 		];
 		$k = sanitize_key( $_GET['msg'] ?? '' );
 		if ( isset( $msgs[ $k ] ) ) {
-			$txt = $k === 'kibon_ok' ? sprintf( $msgs[ $k ][1], sanitize_text_field( wp_unslash( $_GET['detail'] ?? '' ) ) ) : $msgs[ $k ][1];
+			$txt = in_array( $k, [ 'kibon_ok', 'poomtire_ok' ], true ) ? sprintf( $msgs[ $k ][1], sanitize_text_field( wp_unslash( $_GET['detail'] ?? '' ) ) ) : $msgs[ $k ][1];
 			echo '<div class="notice notice-' . esc_attr( $msgs[ $k ][0] ) . ' is-dismissible"><p>' . esc_html( $txt ) . '</p></div>';
 		}
 	}
@@ -886,6 +887,7 @@ class SP_Cal_Passages {
 
 		<?php $this->bloc_statut( $p, $juges ); ?>
 		<?php $this->bloc_kibon( $p ); ?>
+		<?php $this->bloc_poomtire( $p ); ?>
 		<?php $this->bloc_resultats( $p ); ?>
 		<?php $this->bloc_impression( $p, $juges, count( $cands ) ); ?>
 
@@ -1198,6 +1200,87 @@ class SP_Cal_Passages {
 			$nb_c++;
 		}
 		wp_safe_redirect( self::url( [ 'passage' => $pid, 'msg' => 'kibon_ok', 'detail' => sprintf( '%d candidat(s), %d note(s) reportées sur Kibon', $nb_c, $nb_n ) ] ) );
+		exit;
+	}
+
+	/**
+	 * Retirer « Poomsae tiré » des candidats qu'elle ne vise plus (demande de l'utilisateur du
+	 * 21/12/2026 : Enfants = poomsae imposé seul ; passage du 19/12 à grille figée). Pour chaque
+	 * juge : le MEILLEUR de ses deux niveaux (Poomsae du grade, Poomsae tiré) devient sa note de
+	 * Poomsae (choix de l'utilisateur) ; puis « Poomsae tiré » sort de la grille. Candidats Keup
+	 * seulement (un candidat Poom est noté sur 10 : laissé tel quel). Les notes « Poomsae tiré »
+	 * restent en base, non affichées. Notation ouverte seulement.
+	 *
+	 * @return array{0: array, 1: object|null} [ candidats concernés, épreuve Poomsae tiré ]
+	 */
+	private function poomtire_a_retirer( $p ): array {
+		$ep = null;
+		foreach ( $this->get_epreuves() as $e ) if ( preg_match( '/poomsae/iu', (string) $e->nom ) && $e->portee === 'categorie' ) { $ep = $e; break; }
+		if ( ! $ep ) return [ [], null ];
+		$cle  = 'e:' . intval( $ep->id );
+		$cats = self::cats_portee( $ep );
+		$out  = [];
+		foreach ( $this->get_candidats( intval( $p->id ) ) as $c ) {
+			if ( $c->mode !== 'keup' || in_array( (string) $c->categorie, $cats, true ) ) continue;
+			$cles = array_column( (array) $c->criteres, 'cle' );
+			if ( in_array( $cle, $cles, true ) && in_array( 'p:poomsae', $cles, true ) ) $out[] = $c;
+		}
+		return [ $out, $ep ];
+	}
+
+	private function bloc_poomtire( $p ): void {
+		if ( $p->statut !== 'ouvert' ) return;
+		[ $cands, $ep ] = $this->poomtire_a_retirer( $p );
+		if ( ! $cands ) return;
+		$pid  = intval( $p->id );
+		$cats = implode( ', ', array_unique( array_map( static fn( $c ) => (string) $c->categorie, $cands ) ) );
+		$msg  = sprintf( 'Retirer « %s » de %d candidat(s) (%s) ? Pour chaque juge, le meilleur de ses deux niveaux (Poomsae, %s) devient sa note de Poomsae.', $ep->nom, count( $cands ), $cats, $ep->nom );
+		echo '<div class="sp-pg-box"><h2>🧩 ' . esc_html( $ep->nom ) . ' → Poomsae</h2><p class="description">'
+			. sprintf( '%d candidat(s) (%s) ont encore « %s » dans leur grille alors que l\'épreuve ne les vise plus (grille figée à l\'ouverture).', count( $cands ), esc_html( $cats ), esc_html( $ep->nom ) )
+			. '</p><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(' . esc_attr( wp_json_encode( $msg ) ) . ');">'
+			. wp_nonce_field( 'sp_passage_poomtire_' . $pid, '_wpnonce', true, false )
+			. '<input type="hidden" name="action" value="sp_passage_poomtire"><input type="hidden" name="passage_id" value="' . $pid . '">'
+			. '<button class="button button-primary">Retirer ' . esc_html( $ep->nom ) . ' (meilleur des deux sur Poomsae)</button></form></div>'; // phpcs:ignore -- échappé ci-dessus
+	}
+
+	public function handle_poomtire(): void {
+		$pid = intval( $_POST['passage_id'] ?? 0 );
+		$this->exiger( 'sp_passage_poomtire_' . $pid );
+		$p = $this->get_passage( $pid );
+		if ( ! $p || $p->statut !== 'ouvert' ) self::retour( [ 'passage' => $pid ] );
+		[ $cands, $ep ] = $this->poomtire_a_retirer( $p );
+		if ( ! $cands ) self::retour( [ 'passage' => $pid ] );
+		global $wpdb;
+		$te  = self::t( 'passage_evaluations' );
+		$tc  = self::t( 'passage_candidats' );
+		$cle = 'e:' . intval( $ep->id );
+		$nb_c = 0; $nb_n = 0;
+		foreach ( $cands as $c ) {
+			$crits = [];
+			foreach ( (array) $c->criteres as $cr ) $crits[ $cr['cle'] ] = $cr;
+			$par_juge = [];
+			foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $te WHERE candidat_id = %d", intval( $c->id ) ) ) as $ev ) {
+				$par_juge[ intval( $ev->juge_id ) ][ $ev->critere ] = $ev;
+			}
+			foreach ( $par_juge as $jid => $evs ) {
+				if ( ! isset( $evs[ $cle ] ) ) continue; // pas de Poomsae tiré : sa note de Poomsae ne bouge pas
+				$tire = self::niveau_eval( $crits[ $cle ], $evs[ $cle ] );
+				$poom = isset( $evs['p:poomsae'] ) ? self::niveau_eval( $crits['p:poomsae'], $evs['p:poomsae'] ) : null;
+				if ( $tire === null || ( $poom !== null && $poom >= $tire ) ) continue; // Poomsae déjà le meilleur
+				$wpdb->query( $wpdb->prepare(
+					"INSERT INTO $te (candidat_id, juge_id, critere, niveau, valeur, remarque, updated_at) VALUES (%d, %d, 'p:poomsae', " . intval( $tire ) . ", NULL, '', %s)
+					 ON DUPLICATE KEY UPDATE niveau = VALUES(niveau), valeur = NULL, updated_at = VALUES(updated_at)",
+					intval( $c->id ), $jid, current_time( 'mysql' )
+				) );
+				$nb_n++;
+			}
+			$garde = array_values( array_filter( (array) $c->criteres, static fn( $cr ) => $cr['cle'] !== $cle ) );
+			$arb   = is_array( $c->arbitrages ) ? $c->arbitrages : [];
+			unset( $arb[ $cle ] );
+			$wpdb->update( $tc, [ 'criteres' => wp_json_encode( $garde ), 'arbitrages' => $arb ? wp_json_encode( $arb ) : null ], [ 'id' => intval( $c->id ) ] );
+			$nb_c++;
+		}
+		wp_safe_redirect( self::url( [ 'passage' => $pid, 'msg' => 'poomtire_ok', 'detail' => sprintf( '%d candidat(s), %d note(s) de Poomsae relevées', $nb_c, $nb_n ) ] ) );
 		exit;
 	}
 
