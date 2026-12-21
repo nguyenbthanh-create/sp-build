@@ -61,7 +61,7 @@ class SP_Cal_Passages {
 		SP_Cal_Schema::enregistrer( 'Passages de grade', [ __CLASS__, 'maybe_create_tables' ] );
 		add_action( 'admin_menu', [ $this, 'register_menu' ], 20 );
 
-		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques' ] as $a ) {
+		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques', 'juge_suppr' ] as $a ) {
 			add_action( 'admin_post_sp_passage_' . $a, [ $this, 'handle_' . $a ] );
 		}
 
@@ -755,6 +755,7 @@ class SP_Cal_Passages {
 			'incomplet' => [ 'error', 'Pour ouvrir la notation, il faut au moins un candidat, un juge et un président de jury.' ],
 			'enreg_incomplet' => [ 'warning', 'Préparation enregistrée, mais la notation n\'est pas ouverte : il faut au moins un candidat, un juge et un président de jury.' ],
 			'valide'    => [ 'error', 'Ce passage est validé : rouvrez-le d\'abord pour le modifier.' ],
+			'juge_suppr' => [ 'success', 'Juge retiré du passage. Son lien ne fonctionne plus.' ],
 			'rem_ok'    => [ 'success', 'Remarques enregistrées. Elles apparaissent sur l\'écran du président, les feuilles remplies et l\'appli du candidat.' ],
 		];
 		$k = sanitize_key( $_GET['msg'] ?? '' );
@@ -1073,14 +1074,54 @@ class SP_Cal_Passages {
 		exit;
 	}
 
+	/**
+	 * Retirer un seul juge pendant la notation (juge inscrit en double, absent…) sans passer par
+	 * « Enregistrer la préparation », qui recalcule aussi tous les candidats. Ses notes et
+	 * remarques partent avec lui (le nombre est rappelé dans la confirmation). Le président ne
+	 * se retire pas ici.
+	 */
+	private function form_juge_suppr( $j, int $n ): string {
+		$msg = $n
+			? sprintf( 'Retirer %s du passage ? Ses %d note(s) et remarque(s) seront supprimées et son lien ne fonctionnera plus.', $j->nom, $n )
+			: sprintf( 'Retirer %s du passage ? Son lien ne fonctionnera plus.', $j->nom );
+		return '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="margin-top:6px" onsubmit="return confirm(' . esc_attr( wp_json_encode( $msg ) ) . ');">'
+			. wp_nonce_field( 'sp_passage_juge_suppr_' . intval( $j->id ), '_wpnonce', true, false )
+			. '<input type="hidden" name="action" value="sp_passage_juge_suppr">'
+			. '<input type="hidden" name="juge_id" value="' . intval( $j->id ) . '">'
+			. '<button class="button-link button-link-delete">Retirer ce juge</button></form>';
+	}
+
+	public function handle_juge_suppr(): void {
+		$jid = intval( $_POST['juge_id'] ?? 0 );
+		$this->exiger( 'sp_passage_juge_suppr_' . $jid );
+		global $wpdb;
+		$tj = self::t( 'passage_juges' );
+		$j  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM $tj WHERE id = %d", $jid ) );
+		if ( ! $j ) self::retour( [] );
+		$pid = intval( $j->passage_id );
+		$p   = $this->get_passage( $pid );
+		if ( ! $p || $p->statut === 'valide' ) self::retour( [ 'passage' => $pid, 'msg' => 'valide' ] );
+		if ( (int) $j->president === 1 ) self::retour( [ 'passage' => $pid ] );
+		$wpdb->delete( self::t( 'passage_evaluations' ), [ 'juge_id' => $jid ] );
+		$wpdb->delete( $tj, [ 'id' => $jid ] );
+		self::retour( [ 'passage' => $pid, 'msg' => 'juge_suppr' ] );
+	}
+
 	private function bloc_liens( array $juges ): void {
 		if ( ! $juges ) return;
+		global $wpdb;
+		$ids = implode( ',', array_map( 'intval', array_column( $juges, 'id' ) ) );
+		$nb_notes = [];
+		foreach ( $wpdb->get_results( 'SELECT juge_id, COUNT(*) n FROM ' . self::t( 'passage_evaluations' ) . " WHERE juge_id IN ($ids) GROUP BY juge_id" ) as $r ) $nb_notes[ intval( $r->juge_id ) ] = intval( $r->n );
 		echo '<h3>Liens des juges</h3><div class="sp-pg-liens">';
 		foreach ( $juges as $j ) {
 			$url = self::url_juge( $j->token );
+			$n   = $nb_notes[ intval( $j->id ) ] ?? 0;
 			echo '<div class="sp-pg-lien"><strong>' . esc_html( $j->nom ) . '</strong>' . ( $j->president ? ' <span class="sp-pg-badge st-ouvert">Président</span>' : '' )
+				. '<div class="sp-pg-muted" style="font-size:12px">' . ( $n ? $n . ' note(s) ou remarque(s)' : 'Aucune note' ) . '</div>'
 				. '<div class="qr" data-qr="' . esc_attr( $url ) . '"></div>'
-				. '<input type="text" readonly value="' . esc_attr( $url ) . '" onclick="this.select()"></div>';
+				. '<input type="text" readonly value="' . esc_attr( $url ) . '" onclick="this.select()">'
+				. ( $j->president ? '' : $this->form_juge_suppr( $j, $n ) ) . '</div>'; // phpcs:ignore -- échappé dans form_juge_suppr()
 		}
 		echo '</div>';
 		?>
