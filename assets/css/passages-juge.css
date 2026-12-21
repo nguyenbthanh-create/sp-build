@@ -213,3 +213,8 @@ input:disabled, textarea:disabled { opacity: .6; }
 .pg-prev .ok { color: #22c55e; } .pg-prev .non { color: #f59e0b; }
 .pg-prev-liste .pg-case { flex: 0 0 40px; height: 40px; background: var(--carte); border: 1px solid var(--bord); border-radius: 10px; font-size: 20px; color: var(--txt3); }
 .pg-prev-liste li.sel .pg-case { background: rgba(15,112,183,.3); border-color: var(--bleu); color: #fff; }
+
+/* Filtre par couleurs de ceinture, plusieurs à la fois (21/12/2026) */
+.pg-chips-coul { align-items: center; margin-top: 6px; }
+.pg-chips-tit { font-size: 13px; color: var(--txt3); margin-right: 2px; }
+.pg-chips-coul .pg-belt { pointer-events: none; }

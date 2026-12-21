@@ -32,6 +32,7 @@
 		sel: {}, // candidats cochés par ce juge (« devant ma table »), gardés sur l'appareil
 		tri: 'nom', // 'nom' | 'ceinture' (19/12/2026), gardé sur l'appareil
 		resCat: '', resRecherche: '', // filtres de l'onglet Résultats (président)
+		couleurs: {}, // couleurs de ceinture choisies (plusieurs à la fois), gardées sur l'appareil (21/12/2026)
 		chronoCfg: false,
 		table: 0, tirage: null, tirCharge: false, tirOcc: false, depuisCombats: false, // tirage des combats (19/12/2026)
 		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {},
@@ -217,10 +218,49 @@
 	function candidatsFiltres() {
 		var q = S.recherche.trim();
 		if (S.cat === '*sel') return trier(S.data.candidats.filter(function (c) { return S.sel[c.id]; }));
+		var coul = couleursActives();
 		return trier(S.data.candidats.filter(function (c) {
 			if (S.cat && c.categorie !== S.cat) return false;
+			if (coul && !coul[cleCouleur(c.grade_actuel)]) return false;
 			return !q || spTrouve(c.prenom + ' ' + c.nom, q);
 		}));
+	}
+
+	// ─── Filtre par couleurs de ceinture (21/12/2026) ──────────────────────────
+	// Plusieurs tables pour une même catégorie : chaque table prend quelques couleurs
+	// (blanches, jaunes et jaune/orange…). Couleur = grade actuel sans numéro ni étoiles.
+	function cleCouleur(g) {
+		g = String(g || '').toLowerCase();
+		if (!g.trim()) return 'sans grade';
+		if (/poom/.test(g)) return g.replace(/\*/g, '').trim();
+		if (/\bdan\b/.test(g)) return 'noire';
+		return g.replace(/\*/g, '').replace(/\(.*?\)/g, '').replace(/^\s*\d+\s*(e\s*r|er|ère|re|ème|eme|e)?\b/, '').replace(/ceinture/, '').replace(/\s+/g, ' ').trim() || 'sans grade';
+	}
+	/** Couleurs présentes dans la catégorie affichée, dans l'ordre des ceintures : [ [cle, grade exemple], … ]. */
+	function couleursPresentes() {
+		var vues = {}, l = [];
+		S.data.candidats.filter(function (c) { return !S.cat || c.categorie === S.cat; }).slice().sort(function (a, b) {
+			return ordreCat(a) - ordreCat(b) || (a.rang - b.rang);
+		}).forEach(function (c) { var k = cleCouleur(c.grade_actuel); if (!vues[k]) { vues[k] = 1; l.push([k, c.grade_actuel]); } });
+		return l;
+	}
+	/** Couleurs choisies encore présentes, ou null (toutes). */
+	function couleursActives() {
+		if (S.cat === '*sel') return null;
+		var pres = {}, act = {}, n = 0;
+		couleursPresentes().forEach(function (x) { pres[x[0]] = 1; });
+		Object.keys(S.couleurs).forEach(function (k) { if (pres[k]) { act[k] = 1; n++; } });
+		return n ? act : null;
+	}
+	function chipsCouleurs() {
+		var l = couleursPresentes();
+		if (l.length < 2) return '';
+		var act = couleursActives();
+		var html = '<div class="pg-chips pg-chips-coul"><span class="pg-chips-tit">Ceintures :</span><button data-act="coul" data-v="" class="' + (!act ? 'on' : '') + '">Toutes</button>';
+		l.forEach(function (x) {
+			html += '<button data-act="coul" data-v="' + esc(x[0]) + '" class="' + (act && act[x[0]] ? 'on' : '') + '">' + ceinture(x[1]).replace(esc(x[1]), esc(x[0].charAt(0).toUpperCase() + x[0].slice(1))) + '</button>';
+		});
+		return html + '</div>';
 	}
 
 	// Tri par couleur de ceinture (19/12/2026) : catégorie, puis rang de la ceinture actuelle
@@ -267,6 +307,7 @@
 			if (ns) html += '<button data-act="cat" data-v="*sel" class="pg-chip-sel' + (enSel ? ' on' : '') + '">☑ Ma sélection (' + ns + ')</button>';
 			html += '</div>';
 		}
+		if (!enSel) html += chipsCouleurs();
 		if (!enSel) html += '<input type="search" id="pg-recherche" placeholder="Rechercher…" value="' + esc(S.recherche) + '">';
 		html += boutonsTri();
 		if (S.data.moi && aDesCombats()) html += '<button data-act="vue" data-v="combats" class="pg-btn pg-btn-combats">🥊 Combats de ma table' + (S.table ? ' (table ' + S.table + ')' : '') + '</button>';
@@ -824,6 +865,10 @@
 		if (act.indexOf('cb-') === 0) { actionCombats(act, b); return; }
 		if (act.indexOf('pv-') === 0) { actionPrevenir(act, b); return; }
 		if (act === 'cat') { S.cat = v; rendre(); return; }
+		if (act === 'coul') {
+			if (!v) S.couleurs = {}; else if (S.couleurs[v]) delete S.couleurs[v]; else S.couleurs[v] = 1;
+			ecrire('couleurs', S.couleurs); S.idx = 0; rendre(); return;
+		}
 		if (act === 'rcat') { S.resCat = v; rendre(); return; }
 		if (act === 'tri') { S.tri = v; ecrire('tri', v); rendre(); return; }
 		if (act.indexOf('ch-') === 0) { chAction(act, b); return; }
@@ -955,6 +1000,7 @@
 	// ─── Démarrage ──────────────────────────────────────────────────────────────
 	S.file = lire('f') || [];
 	S.sel = lire('sel') || {};
+	S.couleurs = lire('couleurs') || {};
 	S.tri = lire('tri') === 'ceinture' ? 'ceinture' : 'nom';
 	S.table = +(lire('table') || 0);
 	if (!CFG.token) S.vue = 'resultats';
