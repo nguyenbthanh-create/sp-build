@@ -61,7 +61,7 @@ class SP_Cal_Passages {
 		SP_Cal_Schema::enregistrer( 'Passages de grade', [ __CLASS__, 'maybe_create_tables' ] );
 		add_action( 'admin_menu', [ $this, 'register_menu' ], 20 );
 
-		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques', 'juge_suppr' ] as $a ) {
+		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques', 'juge_suppr', 'kibon' ] as $a ) {
 			add_action( 'admin_post_sp_passage_' . $a, [ $this, 'handle_' . $a ] );
 		}
 
@@ -756,11 +756,13 @@ class SP_Cal_Passages {
 			'enreg_incomplet' => [ 'warning', 'Préparation enregistrée, mais la notation n\'est pas ouverte : il faut au moins un candidat, un juge et un président de jury.' ],
 			'valide'    => [ 'error', 'Ce passage est validé : rouvrez-le d\'abord pour le modifier.' ],
 			'juge_suppr' => [ 'success', 'Juge retiré du passage. Son lien ne fonctionne plus.' ],
+			'kibon_ok'  => [ 'success', 'Bras et Jambes regroupés dans Kibon : %s.' ],
 			'rem_ok'    => [ 'success', 'Remarques enregistrées. Elles apparaissent sur l\'écran du président, les feuilles remplies et l\'appli du candidat.' ],
 		];
 		$k = sanitize_key( $_GET['msg'] ?? '' );
 		if ( isset( $msgs[ $k ] ) ) {
-			echo '<div class="notice notice-' . esc_attr( $msgs[ $k ][0] ) . ' is-dismissible"><p>' . esc_html( $msgs[ $k ][1] ) . '</p></div>';
+			$txt = $k === 'kibon_ok' ? sprintf( $msgs[ $k ][1], sanitize_text_field( wp_unslash( $_GET['detail'] ?? '' ) ) ) : $msgs[ $k ][1];
+			echo '<div class="notice notice-' . esc_attr( $msgs[ $k ][0] ) . ' is-dismissible"><p>' . esc_html( $txt ) . '</p></div>';
 		}
 	}
 
@@ -883,6 +885,7 @@ class SP_Cal_Passages {
 		<p><a href="<?php echo esc_url( self::url() ); ?>">← Tous les passages</a></p>
 
 		<?php $this->bloc_statut( $p, $juges ); ?>
+		<?php $this->bloc_kibon( $p ); ?>
 		<?php $this->bloc_resultats( $p ); ?>
 		<?php $this->bloc_impression( $p, $juges, count( $cands ) ); ?>
 
@@ -1105,6 +1108,97 @@ class SP_Cal_Passages {
 		$wpdb->delete( self::t( 'passage_evaluations' ), [ 'juge_id' => $jid ] );
 		$wpdb->delete( $tj, [ 'id' => $jid ] );
 		self::retour( [ 'passage' => $pid, 'msg' => 'juge_suppr' ] );
+	}
+
+	/**
+	 * Regrouper Bras + Jambes dans Kibon (demande de l'utilisateur du 21/12/2026, passage du 19/12) :
+	 * une grille figée avant la règle « Kibon remplace Bras et Jambes » (ordonner()) porte les trois
+	 * lignes, et les juges ont noté tantôt l'une, tantôt les autres. Pour chaque candidat concerné :
+	 * chaque juge qui a noté Bras et/ou Jambes sans noter Kibon reçoit sur Kibon le PLUS HAUT de ses
+	 * deux niveaux (choix de l'utilisateur) ; un Kibon déjà noté par le juge est gardé tel quel ;
+	 * puis Bras et Jambes sortent de la grille. Les notes Bras / Jambes restent en base (non
+	 * affichées) : rien n'est effacé. Passage en notation ouverte seulement.
+	 *
+	 * @return array{0: array, 1: object|null} [ candidats concernés (objets), épreuve Kibon ]
+	 */
+	private function kibon_a_regrouper( $p ): array {
+		$kibon = null;
+		foreach ( $this->get_epreuves() as $ep ) if ( preg_match( '/kibon/iu', (string) $ep->nom ) ) { $kibon = $ep; break; }
+		if ( ! $kibon ) return [ [], null ];
+		$cle = 'e:' . intval( $kibon->id );
+		$out = [];
+		foreach ( $this->get_candidats( intval( $p->id ) ) as $c ) {
+			$cles = array_column( (array) $c->criteres, 'cle' );
+			if ( in_array( $cle, $cles, true ) && array_intersect( [ 'p:tech_bras', 'p:tech_jambes' ], $cles ) ) $out[] = $c;
+		}
+		return [ $out, $kibon ];
+	}
+
+	private function bloc_kibon( $p ): void {
+		if ( $p->statut !== 'ouvert' ) return;
+		[ $cands, $kibon ] = $this->kibon_a_regrouper( $p );
+		if ( ! $cands ) return;
+		$pid = intval( $p->id );
+		$msg = sprintf( 'Regrouper Bras et Jambes dans « %s » pour %d candidat(s) ? Chaque juge qui a noté Bras ou Jambes sans noter Kibon reçoit sur Kibon le plus haut de ses deux niveaux ; un Kibon déjà noté est gardé. Bras et Jambes disparaissent de la grille.', $kibon->nom, count( $cands ) );
+		echo '<div class="sp-pg-box"><h2>🧩 Bras + Jambes → Kibon</h2><p class="description">'
+			. sprintf( '%d candidat(s) ont dans leur grille à la fois Bras, Jambes et « %s » (grille figée avant le regroupement). Les juges ont noté tantôt l\'un, tantôt les autres.', count( $cands ), esc_html( $kibon->nom ) )
+			. '</p><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(' . esc_attr( wp_json_encode( $msg ) ) . ');">'
+			. wp_nonce_field( 'sp_passage_kibon_' . $pid, '_wpnonce', true, false )
+			. '<input type="hidden" name="action" value="sp_passage_kibon"><input type="hidden" name="passage_id" value="' . $pid . '">'
+			. '<button class="button button-primary">Regrouper Bras + Jambes dans Kibon</button></form></div>'; // phpcs:ignore -- échappé ci-dessus
+	}
+
+	public function handle_kibon(): void {
+		$pid = intval( $_POST['passage_id'] ?? 0 );
+		$this->exiger( 'sp_passage_kibon_' . $pid );
+		$p = $this->get_passage( $pid );
+		if ( ! $p || $p->statut !== 'ouvert' ) self::retour( [ 'passage' => $pid ] );
+		[ $cands, $kibon ] = $this->kibon_a_regrouper( $p );
+		if ( ! $cands ) self::retour( [ 'passage' => $pid ] );
+		global $wpdb;
+		$te  = self::t( 'passage_evaluations' );
+		$tc  = self::t( 'passage_candidats' );
+		$cle = 'e:' . intval( $kibon->id );
+		$nb_c = 0; $nb_n = 0;
+		foreach ( $cands as $c ) {
+			$crits = [];
+			foreach ( (array) $c->criteres as $cr ) $crits[ $cr['cle'] ] = $cr;
+			$par_juge = [];
+			foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $te WHERE candidat_id = %d", intval( $c->id ) ) ) as $ev ) {
+				$par_juge[ intval( $ev->juge_id ) ][ $ev->critere ] = $ev;
+			}
+			foreach ( $par_juge as $jid => $evs ) {
+				if ( isset( $evs[ $cle ] ) ) continue; // Kibon déjà noté par ce juge : gardé
+				$niv = null;
+				foreach ( [ 'p:tech_bras', 'p:tech_jambes' ] as $k ) {
+					if ( ! isset( $evs[ $k ], $crits[ $k ] ) ) continue;
+					$v = self::niveau_eval( $crits[ $k ], $evs[ $k ] );
+					if ( $v !== null && ( $niv === null || $v > $niv ) ) $niv = $v; // le plus haut (choix de l'utilisateur)
+				}
+				if ( $niv === null ) continue;
+				// Kibon en « Acquis / À revoir / Non acquis » : le niveau s'écrit tel quel ; sinon, note équivalente sur 10.
+				$niveau = $kibon->type === 'niveaux' ? intval( $niv ) : null;
+				$valeur = $kibon->type === 'niveaux' ? null : [ self::NON => 2, self::REVOIR => 5, self::ACQUIS => 8 ][ $niv ];
+				$wpdb->query( $wpdb->prepare(
+					"INSERT INTO $te (candidat_id, juge_id, critere, niveau, valeur, remarque, updated_at) VALUES (%d, %d, %s, "
+					. ( $niveau === null ? 'NULL' : intval( $niveau ) ) . ', ' . ( $valeur === null ? 'NULL' : number_format( $valeur, 2, '.', '' ) ) . ", '', %s)",
+					intval( $c->id ), $jid, $cle, current_time( 'mysql' )
+				) );
+				$nb_n++;
+			}
+			$garde = [];
+			foreach ( (array) $c->criteres as $cr ) {
+				if ( in_array( $cr['cle'], [ 'p:tech_bras', 'p:tech_jambes' ], true ) ) continue;
+				if ( $cr['cle'] === $cle ) $cr['libelle'] = $kibon->nom; // nom actuel de l'épreuve
+				$garde[] = $cr;
+			}
+			$arb = is_array( $c->arbitrages ) ? $c->arbitrages : [];
+			unset( $arb['p:tech_bras'], $arb['p:tech_jambes'] );
+			$wpdb->update( $tc, [ 'criteres' => wp_json_encode( $garde ), 'arbitrages' => $arb ? wp_json_encode( $arb ) : null ], [ 'id' => intval( $c->id ) ] );
+			$nb_c++;
+		}
+		wp_safe_redirect( self::url( [ 'passage' => $pid, 'msg' => 'kibon_ok', 'detail' => sprintf( '%d candidat(s), %d note(s) reportées sur Kibon', $nb_c, $nb_n ) ] ) );
+		exit;
 	}
 
 	private function bloc_liens( array $juges ): void {
