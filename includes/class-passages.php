@@ -69,7 +69,7 @@ class SP_Cal_Passages {
 		add_action( 'template_redirect', [ $this, 'maybe_render_app' ], 1 );
 
 		// Appels de la page du juge : jeton personnel (juges sans compte) ou admin connecté.
-		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'valider', 'combats' ] as $a ) {
+		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'valider', 'combats', 'prevenir' ] as $a ) {
 			add_action( 'wp_ajax_sp_passage_' . $a,        [ $this, 'ajax_' . $a ] );
 			add_action( 'wp_ajax_nopriv_sp_passage_' . $a, [ $this, 'ajax_' . $a ] );
 		}
@@ -582,6 +582,7 @@ class SP_Cal_Passages {
 
 	/** Durée pendant laquelle le retour du dernier passage reste affiché dans l'application. */
 	const JOURS_RETOUR = 183;
+	const JOURS_NOUVEAU = 7;
 
 	/**
 	 * Données de la carte « Mon prochain grade » (route /eleve/me de l'application) :
@@ -678,6 +679,8 @@ class SP_Cal_Passages {
 				'a_revoir'     => $revoir,
 				'remarques'    => array_values( array_map( static fn( $r ) => $r['texte'], $res['remarques'] ) ),
 				'video_url'    => $g_vise && $cand->categorie !== 'Baby' ? esc_url_raw( $g_vise['video_url'] ) : '',
+				// Badge « Nouveau résultat » dans l'appli pendant JOURS_NOUVEAU après la validation (21/12/2026).
+				'nouveau'      => $p->valide_at && strtotime( $p->valide_at ) >= current_time( 'timestamp' ) - self::JOURS_NOUVEAU * DAY_IN_SECONDS,
 			];
 		}
 
@@ -1485,6 +1488,7 @@ class SP_Cal_Passages {
 		$wpdb->delete( self::t( 'passage_juges' ), [ 'passage_id' => $pid ] );
 		$wpdb->delete( self::t( 'passages' ), [ 'id' => $pid ] );
 		for ( $tb = 1; $tb <= self::TABLES_MAX; $tb++ ) delete_option( self::cle_combats( $pid, $tb ) );
+		delete_option( self::cle_prevenus( $pid ) );
 		// L'événement « examen » a été créé par le passage : il part avec lui (sauf s'il porte déjà des présences).
 		if ( $p->event_id && ! $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . $this->db->table_presences_eleves() . ' WHERE event_id = %d', $p->event_id ) ) ) {
 			$wpdb->delete( $this->db->table_events(), [ 'id' => intval( $p->event_id ), 'type' => 'examen' ] );
@@ -2115,5 +2119,196 @@ class SP_Cal_Passages {
 		$wpdb->update( self::t( 'passages' ), [ 'statut' => 'valide', 'valide_at' => current_time( 'mysql' ), 'valide_par' => (string) $par ], [ 'id' => intval( $p->id ) ] );
 		$p = $this->get_passage( intval( $p->id ) );
 		wp_send_json_success( [ 'passage' => self::passage_public( $p ), 'candidats' => $this->resultats( $p ) ] );
+	}
+
+	// ══════════════════════════════════════════════════════════════════════
+	// PRÉVENIR LES CANDIDATS DE LEUR RÉSULTAT (21/12/2026)
+	// Bouton du président après la validation, jamais d'envoi automatique. Un e-mail par
+	// candidat (parent + élève pour un mineur, sans doublon), points à revoir compris, lien
+	// personnel vers l'appli ; remarques des juges laissées dans l'appli. Option
+	// sp_pg_prevenus_<passage> : [ candidat_id => 'Y-m-d H:i:s' ] (pas d'autoload).
+	// ══════════════════════════════════════════════════════════════════════
+
+	private static function cle_prevenus( int $pid ): string { return 'sp_pg_prevenus_' . $pid; }
+
+	/** Points « à revoir » d'un résultat calculé (même règle que la carte de l'appli). */
+	private static function points_a_revoir( array $res, bool $poom, $p ): array {
+		$out = [];
+		foreach ( $res['criteres'] ?? [] as $l ) {
+			if ( $poom && isset( $l['moyenne'] ) ) {
+				if ( $l['moyenne'] < floatval( $p->poom_seuil ) ) $out[] = $l['libelle'];
+			} elseif ( isset( $l['niveau'] ) && $l['niveau'] !== self::ACQUIS ) {
+				$out[] = $l['libelle'];
+			}
+		}
+		return $out;
+	}
+
+	/** Lien personnel vers l'application (page [sp_cal_app]), comme SpCalPro_Token::get_app_url(). */
+	private function lien_app( string $token ): string {
+		static $page = false;
+		if ( $token === '' ) return '';
+		if ( $page === false ) {
+			global $wpdb;
+			$page = (int) $wpdb->get_var( "SELECT ID FROM {$wpdb->posts} WHERE post_status='publish' AND post_type='page' AND post_content LIKE '%sp_cal_app%' LIMIT 1" );
+		}
+		return $page ? add_query_arg( 'token', rawurlencode( $token ), trailingslashit( get_permalink( $page ) ) ) : '';
+	}
+
+	/** Adresses d'un candidat : mineur (ou âge inconnu) → parent puis élève ; majeur → élève, sinon parent. */
+	private static function adresses( $el, ?int $age ): array {
+		$mineur = $age === null || $age < 18;
+		$brut   = $mineur ? [ $el->email_parent ?? '', $el->email ?? '' ] : [ $el->email ?? '' ];
+		$out = [];
+		foreach ( $brut as $a ) {
+			$a = strtolower( trim( (string) $a ) );
+			if ( $a !== '' && is_email( $a ) && ! in_array( $a, $out, true ) ) $out[] = $a;
+		}
+		if ( ! $out && ! $mineur ) {
+			$a = strtolower( trim( (string) ( $el->email_parent ?? '' ) ) );
+			if ( $a !== '' && is_email( $a ) ) $out[] = $a;
+		}
+		return $out;
+	}
+
+	/** Adresse masquée pour l'écran du président (« m…@gmail.com »). */
+	private static function masquer( string $a ): string {
+		$at = strpos( $a, '@' );
+		return $at === false ? '…' : mb_substr( $a, 0, 1 ) . '…' . substr( $a, $at );
+	}
+
+	/** Candidats d'un passage validé, avec destinataires, points à revoir et date d'envoi. */
+	private function liste_prevenir( $p ): array {
+		global $wpdb;
+		$prev  = get_option( self::cle_prevenus( intval( $p->id ) ), [] );
+		$prev  = is_array( $prev ) ? $prev : [];
+		$cands = $this->get_candidats( intval( $p->id ) );
+		if ( ! $cands ) return [];
+		$ids = implode( ',', array_unique( array_map( 'intval', array_column( $cands, 'eleve_id' ) ) ) );
+		$els = [];
+		foreach ( $wpdb->get_results( 'SELECT * FROM ' . $this->db->table_eleves() . " WHERE id IN ($ids)" ) as $el ) $els[ intval( $el->id ) ] = $el;
+		$evals = [];
+		$cids  = implode( ',', array_map( 'intval', array_column( $cands, 'id' ) ) );
+		foreach ( $wpdb->get_results( 'SELECT * FROM ' . self::t( 'passage_evaluations' ) . " WHERE candidat_id IN ($cids)" ) as $ev ) {
+			$ev->juge_id = intval( $ev->juge_id );
+			$evals[ intval( $ev->candidat_id ) ][] = $ev;
+		}
+		$out = [];
+		foreach ( $cands as $c ) {
+			if ( ! in_array( $c->decision, [ 'admis', 'ajourne' ], true ) ) continue;
+			$el  = $els[ intval( $c->eleve_id ) ] ?? null;
+			$age = $el ? self::age_a( $el, (string) $p->date ) : null;
+			$res = $this->resultat_candidat( $c, $evals[ intval( $c->id ) ] ?? [], $p, [] );
+			$out[] = [
+				'id'       => intval( $c->id ),
+				'prenom'   => (string) $c->prenom,
+				'nom'      => (string) $c->nom,
+				'decision' => $c->decision,
+				'grade'    => $c->decision === 'admis' ? (string) $c->grade_obtenu : (string) $c->grade_vise,
+				'revoir'   => self::points_a_revoir( $res, $c->mode === 'poom', $p ),
+				'dests'    => $el ? self::adresses( $el, $age ) : [],
+				'lien'     => $el ? $this->lien_app( (string) ( $el->token ?? '' ) ) : '',
+				'prevenu'  => isset( $prev[ intval( $c->id ) ] ) ? mysql2date( 'd/m/Y à H:i', $prev[ intval( $c->id ) ] ) : '',
+			];
+		}
+		return $out;
+	}
+
+	/** [ sujet, corps HTML ] de l'e-mail d'un candidat. */
+	private static function mail_resultat( array $c, $p ): array {
+		$club  = get_option( 'blogname', 'Club' );
+		$date  = self::date_fr( $p->date );
+		$qui   = $c['prenom'] . ' ' . mb_strtoupper( $c['nom'] );
+		$admis = $c['decision'] === 'admis';
+		$sujet = '[' . $club . '] Passage de grade du ' . $date . ( $admis ? ' : félicitations !' : '' );
+		$b  = '<!DOCTYPE html><html><body style="font-family:sans-serif;background:#f8fafc;margin:0;padding:20px;">';
+		$b .= '<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;margin:0 auto;box-shadow:0 2px 8px rgba(0,0,0,.08);">';
+		$b .= '<tr><td style="background:#111;padding:24px 32px;"><h1 style="margin:0;font-size:20px;color:#fff;">' . esc_html( $club ) . '</h1>';
+		$b .= '<p style="margin:4px 0 0;font-size:13px;color:rgba(255,255,255,.5);">Résultat du passage de grade du ' . esc_html( $date ) . '</p></td></tr>';
+		$b .= '<tr><td style="padding:32px;color:#374151;font-size:15px;line-height:1.6;">';
+		$b .= '<p style="margin:0 0 16px;">Bonjour,</p>';
+		if ( $admis ) {
+			$b .= '<div style="background:#f0fdf4;border-left:4px solid #22c55e;border-radius:8px;padding:14px 18px;margin-bottom:18px;">'
+				. '<div style="font-size:17px;font-weight:600;color:#111;">🎉 ' . esc_html( $qui ) . ' a obtenu le grade <strong>' . esc_html( $c['grade'] ) . '</strong>.</div>'
+				. '<div style="margin-top:4px;">Bravo pour ce beau travail !</div></div>';
+		} else {
+			$b .= '<div style="background:#fffbeb;border-left:4px solid #f59e0b;border-radius:8px;padding:14px 18px;margin-bottom:18px;">'
+				. '<div style="font-size:17px;font-weight:600;color:#111;">' . esc_html( $qui ) . ' n\'a pas encore obtenu le grade ' . esc_html( $c['grade'] ) . ' cette fois-ci.</div>'
+				. '<div style="margin-top:4px;">Ce n\'est que partie remise : les entraîneurs sont là pour l\'accompagner jusqu\'au prochain passage.</div></div>';
+		}
+		if ( $c['revoir'] ) {
+			$b .= '<p style="margin:0 0 6px;"><strong>' . ( $admis ? 'Points à continuer de travailler' : 'Points à retravailler avant le prochain passage' ) . ' :</strong></p><ul style="margin:0 0 18px;padding-left:20px;">';
+			foreach ( $c['revoir'] as $r ) $b .= '<li>' . esc_html( $r ) . '</li>';
+			$b .= '</ul>';
+		}
+		if ( $c['lien'] ) {
+			$b .= '<p style="margin:0 0 18px;">Le détail du passage et ' . ( $admis ? 'le programme du prochain grade' : 'le programme à travailler' ) . ' sont dans l\'application du club, carte « Mon prochain grade » :</p>'
+				. '<p style="margin:0 0 18px;"><a href="' . esc_url( $c['lien'] ) . '" style="display:inline-block;background:#0f70b7;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">Voir le détail dans l\'application</a></p>';
+		}
+		$b .= '<p style="color:#6b7280;font-size:13px;margin-top:20px;">À bientôt sur le tatami ! 🥋</p></td></tr>';
+		$b .= '<tr><td style="background:#f8fafc;padding:16px 32px;text-align:center;border-top:1px solid #e2e8f0;"><p style="margin:0;font-size:12px;color:#94a3b8;">' . esc_html( $club ) . ' · Passages de grade</p></td></tr></table></body></html>';
+		return [ $sujet, $b ];
+	}
+
+	/** Version texte courte d'un e-mail, pour l'aperçu de l'écran du président. */
+	private static function apercu_mail( array $c, $p ): array {
+		[ $sujet, $corps ] = self::mail_resultat( $c, $p );
+		$txt = preg_replace( '/\s+/', ' ', wp_strip_all_tags( str_replace( [ '</div>', '</p>', '</li>' ], "\n", preg_replace( '#<head.*?</head>#s', '', $corps ) ) ) );
+		return [ 'sujet' => $sujet, 'texte' => trim( $txt ) ];
+	}
+
+	public function ajax_prevenir(): void {
+		[ $p, , $peut_valider ] = $this->contexte();
+		if ( ! $peut_valider ) wp_send_json_error( 'Réservé au président de jury.', 403 );
+		if ( $p->statut !== 'valide' ) wp_send_json_error( 'Le passage doit d\'abord être validé.', 409 );
+		$pid   = intval( $p->id );
+		$liste = $this->liste_prevenir( $p );
+		$op    = sanitize_key( wp_unslash( $_POST['op'] ?? 'apercu' ) );
+		$bilan = null;
+
+		if ( $op === 'envoyer' ) {
+			$ids = array_values( array_unique( array_filter( array_map( 'intval', explode( ',', (string) wp_unslash( $_POST['candidats'] ?? '' ) ) ) ) ) );
+			if ( ! $ids ) wp_send_json_error( 'Aucun candidat choisi.', 400 );
+			$envois = [];
+			$par_dest = [];
+			foreach ( $liste as $c ) {
+				if ( ! in_array( $c['id'], $ids, true ) || ! $c['dests'] ) continue;
+				[ $sujet, $corps ] = self::mail_resultat( $c, $p );
+				foreach ( $c['dests'] as $d ) {
+					$envois[] = [ $d, $sujet, $corps, [ 'Content-Type: text/html; charset=UTF-8' ] ];
+					$par_dest[ $d ][] = $c['id'];
+				}
+			}
+			if ( ! $envois ) wp_send_json_error( 'Aucune adresse e-mail pour les candidats choisis.', 400 );
+			$r = class_exists( 'SP_Cal_Mail_Queue' ) ? SP_Cal_Mail_Queue::envoyer_lot( $envois, 'Résultats passage du ' . self::date_fr( $p->date ) ) : [ 'envoyes' => 0, 'en_file' => 0, 'echecs' => [ '*' => 'File d\'envoi absente' ] ];
+			// « Prévenu » si au moins une adresse du candidat est partie ou en file.
+			$rates = [];
+			foreach ( array_keys( $r['echecs'] ?? [] ) as $d ) foreach ( $par_dest[ $d ] ?? [] as $cid ) $rates[ $cid ] = ( $rates[ $cid ] ?? 0 ) + 1;
+			$prev = get_option( self::cle_prevenus( $pid ), [] );
+			$prev = is_array( $prev ) ? $prev : [];
+			$ok = 0;
+			foreach ( $liste as $c ) {
+				if ( ! in_array( $c['id'], $ids, true ) || ! $c['dests'] ) continue;
+				if ( ( $rates[ $c['id'] ] ?? 0 ) >= count( $c['dests'] ) ) continue;
+				$prev[ $c['id'] ] = current_time( 'mysql' );
+				$ok++;
+			}
+			update_option( self::cle_prevenus( $pid ), $prev, false );
+			$bilan = [ 'candidats' => $ok, 'envoyes' => intval( $r['envoyes'] ?? 0 ), 'en_file' => intval( $r['en_file'] ?? 0 ), 'echecs' => count( $r['echecs'] ?? [] ) ];
+			$liste = $this->liste_prevenir( $p );
+		}
+
+		$exemples = [];
+		foreach ( [ 'admis', 'ajourne' ] as $dec ) {
+			foreach ( $liste as $c ) if ( $c['decision'] === $dec ) { $exemples[ $dec ] = self::apercu_mail( $c, $p ); break; }
+		}
+		wp_send_json_success( [
+			'candidats' => array_map( static function ( $c ) {
+				return [ 'id' => $c['id'], 'prenom' => $c['prenom'], 'nom' => $c['nom'], 'decision' => $c['decision'], 'grade' => $c['grade'],
+					'revoir' => $c['revoir'], 'dests' => array_map( [ __CLASS__, 'masquer' ], $c['dests'] ), 'prevenu' => $c['prevenu'] ];
+			}, $liste ),
+			'exemples'  => $exemples,
+			'bilan'     => $bilan,
+		] );
 	}
 }

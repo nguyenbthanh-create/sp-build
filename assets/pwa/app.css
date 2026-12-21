@@ -287,3 +287,5 @@
 .spcal-annul-non{background:#333;color:#fff;}
 .spcal-annul-oui{background:#ef4444;color:#fff;}
 .spcal-annul-oui:disabled,.spcal-annul-non:disabled{opacity:.45;cursor:default;}
+
+.spcal-pg-nouveau{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#ef4444;color:#fff;font-size:11px;font-weight:700;text-transform:none;letter-spacing:0;vertical-align:middle;}

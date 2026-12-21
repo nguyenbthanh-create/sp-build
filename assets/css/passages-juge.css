@@ -200,3 +200,16 @@ input:disabled, textarea:disabled { opacity: .6; }
 /* Âge du candidat le jour du passage (21/12/2026) */
 .pg-age { font-weight: 500; font-size: .8em; color: inherit; opacity: .75; white-space: nowrap; margin-left: .35em; }
 .pg-cand .pg-age { font-size: .6em; }
+
+/* Prévenir les candidats de leur résultat (21/12/2026) */
+.pg-prev { margin: 24px 0 8px; padding: 16px; border-radius: 12px; background: rgba(15,112,183,.12); border: 1px solid rgba(15,112,183,.4); }
+.pg-prev h3 { margin: 0 0 6px; font-size: 1.1em; }
+.pg-prev-ex { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: rgba(0,0,0,.25); font-size: .9em; }
+.pg-prev-ex summary { cursor: pointer; font-weight: 600; }
+.pg-prev-liste { list-style: none; margin: 10px 0 14px; padding: 0; }
+.pg-prev-liste li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+.pg-prev-liste li.off { opacity: .55; }
+.pg-prev-liste small { display: block; opacity: .8; margin-top: 2px; word-break: break-word; }
+.pg-prev .ok { color: #22c55e; } .pg-prev .non { color: #f59e0b; }
+.pg-prev-liste .pg-case { flex: 0 0 40px; height: 40px; background: var(--carte); border: 1px solid var(--bord); border-radius: 10px; font-size: 20px; color: var(--txt3); }
+.pg-prev-liste li.sel .pg-case { background: rgba(15,112,183,.3); border-color: var(--bleu); color: #fff; }

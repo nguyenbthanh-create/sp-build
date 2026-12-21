@@ -35,7 +35,8 @@
 		chronoCfg: false,
 		table: 0, tirage: null, tirCharge: false, tirOcc: false, depuisCombats: false, // tirage des combats (19/12/2026)
 		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {},
-		file: [], envoi: false, horsLigne: false, toast: ''
+		file: [], envoi: false, horsLigne: false, toast: '',
+		prev: null, prevSel: {}, prevCharge: false, prevEnvoi: false // « Prévenir les candidats » (21/12/2026)
 	};
 
 	// ─── Stockage local (peut être indisponible : navigation privée) ───────────
@@ -728,11 +729,77 @@
 			html += '</div></div>';
 		});
 
+		if (valide) html += vuePrevenir();
 		if (ouvert) {
 			html += '<div class="pg-valider"><button data-act="valider" class="pg-btn pg-btn-xl"' + (sansDecision ? ' disabled' : '') + '>Valider les grades</button>'
 				+ '<p class="pg-aide">' + (sansDecision ? sansDecision + ' candidat' + (sansDecision > 1 ? 's' : '') + ' sans décision.' : 'Les grades des admis seront écrits sur leur fiche ; le passage sera ensuite verrouillé.') + '</p></div>';
 		}
 		return html;
+	}
+
+	// ─── Prévenir les candidats de leur résultat (21/12/2026) ─────────────────
+	// Après la validation seulement, sur un geste du président : récapitulatif, aperçu des
+	// deux messages, cases à cocher, puis envoi par la file d'e-mails du site.
+	function vuePrevenir() {
+		var html = '<div class="pg-prev">';
+		if (!S.prev) {
+			return html + '<button data-act="pv-ouvrir" class="pg-btn pg-btn-xl">' + (S.prevCharge ? 'Chargement…' : '✉ Prévenir les candidats par e-mail') + '</button>'
+				+ '<p class="pg-aide">Un e-mail par candidat (parents et élève pour un mineur) : résultat, points à revoir et lien vers l\'application. Rien ne part sans votre confirmation.</p></div>';
+		}
+		var l = S.prev.candidats, nDest = 0, nSans = 0, nDeja = 0, nSel = 0;
+		l.forEach(function (c) { if (!c.dests.length) nSans++; if (c.prevenu) nDeja++; if (S.prevSel[c.id]) { nSel++; nDest += c.dests.length; } });
+		html += '<h3>✉ Prévenir les candidats</h3><p class="pg-aide">' + l.length + ' candidat' + (l.length > 1 ? 's' : '')
+			+ (nDeja ? ' · ' + nDeja + ' déjà prévenu' + (nDeja > 1 ? 's' : '') : '')
+			+ (nSans ? ' · <b class="rev">' + nSans + ' sans adresse e-mail</b>' : '') + '</p>';
+		['admis', 'ajourne'].forEach(function (k) {
+			var ex = S.prev.exemples[k];
+			if (ex) html += '<details class="pg-prev-ex"><summary>Aperçu du message ' + (k === 'admis' ? 'admis' : 'ajourné') + '</summary><p><b>' + esc(ex.sujet) + '</b></p><p>' + esc(ex.texte) + '</p></details>';
+		});
+		html += '<p class="pg-prev-tous"><button data-act="pv-tous" data-v="1" class="pg-btn pg-btn-sec">Tout cocher</button> <button data-act="pv-tous" data-v="0" class="pg-btn pg-btn-sec">Tout décocher</button></p><ul class="pg-prev-liste">';
+		l.forEach(function (c) {
+			var on = !!S.prevSel[c.id], dis = !c.dests.length;
+			html += '<li class="' + (on ? 'sel' : '') + (dis ? ' off' : '') + '"><button data-act="pv-cocher" data-id="' + c.id + '" class="pg-case"' + (dis ? ' disabled' : '') + ' role="checkbox" aria-checked="' + on + '">' + (on ? '☑' : '☐') + '</button>'
+				+ '<span><b>' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</b> · ' + (c.decision === 'admis' ? '<span class="ok">Admis ' + esc(c.grade) + '</span>' : '<span class="non">Ajourné</span>')
+				+ (c.revoir.length ? '<small>À revoir : ' + c.revoir.map(esc).join(', ') + '</small>' : '')
+				+ '<small>' + (dis ? 'Aucune adresse e-mail sur la fiche' : esc(c.dests.join(', '))) + (c.prevenu ? ' · <b>prévenu le ' + esc(c.prevenu) + '</b>' : '') + '</small></span></li>';
+		});
+		html += '</ul><button data-act="pv-envoyer" class="pg-btn pg-btn-xl"' + (nSel && !S.prevEnvoi ? '' : ' disabled') + '>'
+			+ (S.prevEnvoi ? 'Envoi…' : 'Envoyer à ' + nSel + ' candidat' + (nSel > 1 ? 's' : '') + ' (' + nDest + ' e-mail' + (nDest > 1 ? 's' : '') + ')') + '</button></div>';
+		return html;
+	}
+
+	function prevenir(op, params) {
+		return post('prevenir', Object.assign({ op: op }, params || {})).then(function (r) {
+			if (!r.ok) { afficherToast('⚠️ ' + (r.data || 'Erreur')); return null; }
+			var ancien = S.prev;
+			S.prev = r.data;
+			if (!ancien) { S.prevSel = {}; r.data.candidats.forEach(function (c) { if (c.dests.length && !c.prevenu) S.prevSel[c.id] = 1; }); }
+			return r.data;
+		});
+	}
+
+	function actionPrevenir(act, b) {
+		if (act === 'pv-ouvrir') { S.prevCharge = true; rendre(); prevenir('apercu').then(function () { S.prevCharge = false; rendre(); }); return; }
+		if (act === 'pv-cocher') { var id = +b.getAttribute('data-id'); if (S.prevSel[id]) delete S.prevSel[id]; else S.prevSel[id] = 1; rendre(); return; }
+		if (act === 'pv-tous') {
+			S.prevSel = {};
+			if (b.getAttribute('data-v') === '1') S.prev.candidats.forEach(function (c) { if (c.dests.length) S.prevSel[c.id] = 1; });
+			rendre(); return;
+		}
+		if (act === 'pv-envoyer') {
+			var ids = Object.keys(S.prevSel), deja = S.prev.candidats.filter(function (c) { return S.prevSel[c.id] && c.prevenu; }).length;
+			if (!ids.length) return;
+			if (!window.confirm('Envoyer le résultat par e-mail à ' + ids.length + ' candidat(s) ?' + (deja ? '\n\n' + deja + ' ont déjà été prévenus : ils le seront une deuxième fois.' : ''))) return;
+			S.prevEnvoi = true; rendre();
+			prevenir('envoyer', { candidats: ids.join(',') }).then(function (d) {
+				S.prevEnvoi = false;
+				if (d && d.bilan) {
+					S.prevSel = {};
+					afficherToast('✉ ' + d.bilan.candidats + ' candidat(s) prévenu(s)' + (d.bilan.en_file ? ' (' + d.bilan.en_file + ' e-mail(s) en file d\'envoi)' : '') + (d.bilan.echecs ? ' · ⚠️ ' + d.bilan.echecs + ' échec(s)' : ''));
+				}
+				rendre();
+			});
+		}
 	}
 
 	// ─── Événements ─────────────────────────────────────────────────────────────
@@ -751,6 +818,7 @@
 			rendre(); window.scrollTo(0, 0); return;
 		}
 		if (act.indexOf('cb-') === 0) { actionCombats(act, b); return; }
+		if (act.indexOf('pv-') === 0) { actionPrevenir(act, b); return; }
 		if (act === 'cat') { S.cat = v; rendre(); return; }
 		if (act === 'rcat') { S.resCat = v; rendre(); return; }
 		if (act === 'tri') { S.tri = v; ecrire('tri', v); rendre(); return; }

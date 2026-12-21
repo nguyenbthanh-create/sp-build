@@ -718,7 +718,8 @@ function renderGradeProgression() {
     // Retour du dernier passage
     if (r) {
         var admis = r.decision === 'admis';
-        h += '<div class="spcal-grade-section-title">Dernier passage de grade</div>'
+        // Badge « Nouveau résultat » la première semaine après la validation (21/12/2026).
+        h += '<div class="spcal-grade-section-title">Dernier passage de grade' + (r.nouveau ? ' <span class="spcal-pg-nouveau">Nouveau résultat</span>' : '') + '</div>'
            + '<div class="spcal-pg-card ' + (admis ? 'admis' : 'ajourne') + '">'
            + '<div class="spcal-pg-res">' + (admis ? '🎉 Admis(e) : ' + spCalCeinture(r.grade_obtenu) : 'Pas encore validé : ' + spCalCeinture(r.grade_vise)) + '</div>'
            + '<div class="spcal-pg-sub">' + esc(r.date_fr) + (r.moyenne != null ? ' · moyenne ' + spCalNote(r.moyenne) + '/10' : '') + '</div>'
