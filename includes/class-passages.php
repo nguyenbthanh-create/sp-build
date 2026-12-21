@@ -61,7 +61,7 @@ class SP_Cal_Passages {
 		SP_Cal_Schema::enregistrer( 'Passages de grade', [ __CLASS__, 'maybe_create_tables' ] );
 		add_action( 'admin_menu', [ $this, 'register_menu' ], 20 );
 
-		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer' ] as $a ) {
+		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques' ] as $a ) {
 			add_action( 'admin_post_sp_passage_' . $a, [ $this, 'handle_' . $a ] );
 		}
 
@@ -472,7 +472,7 @@ class SP_Cal_Passages {
 		$remarques = [];
 		foreach ( $evals as $ev ) {
 			if ( $ev->critere === '_remarque' ) {
-				if ( trim( (string) $ev->remarque ) !== '' ) $remarques[] = [ 'juge' => $noms[ $ev->juge_id ] ?? 'Juge', 'texte' => $ev->remarque ];
+				if ( trim( (string) $ev->remarque ) !== '' ) $remarques[] = [ 'juge' => $noms[ $ev->juge_id ] ?? 'Juge', 'juge_id' => intval( $ev->juge_id ), 'texte' => $ev->remarque ];
 				continue;
 			}
 			$par_crit[ $ev->critere ][] = $ev;
@@ -755,6 +755,7 @@ class SP_Cal_Passages {
 			'incomplet' => [ 'error', 'Pour ouvrir la notation, il faut au moins un candidat, un juge et un président de jury.' ],
 			'enreg_incomplet' => [ 'warning', 'Préparation enregistrée, mais la notation n\'est pas ouverte : il faut au moins un candidat, un juge et un président de jury.' ],
 			'valide'    => [ 'error', 'Ce passage est validé : rouvrez-le d\'abord pour le modifier.' ],
+			'rem_ok'    => [ 'success', 'Remarques enregistrées. Elles apparaissent sur l\'écran du président, les feuilles remplies et l\'appli du candidat.' ],
 		];
 		$k = sanitize_key( $_GET['msg'] ?? '' );
 		if ( isset( $msgs[ $k ] ) ) {
@@ -773,6 +774,11 @@ class SP_Cal_Passages {
 		.sp-pg .st-ouvert{background:#dbeafe;color:#1d4ed8;}
 		.sp-pg .st-valide{background:#dcfce7;color:#15803d;}
 		.sp-pg .st-ajourne{background:#fee2e2;color:#b91c1c;}
+		.sp-pg tr.sp-pg-rem-ligne td{padding-top:0;border-bottom:1px solid #dcdcde;}
+		.sp-pg .sp-pg-rem summary{cursor:pointer;color:#2271b1;font-size:12px;}
+		.sp-pg .sp-pg-rem form{margin:8px 0;max-width:700px;}
+		.sp-pg .sp-pg-rem label{display:block;margin:0 0 8px;}
+		.sp-pg .sp-pg-rem textarea{display:block;width:100%;margin-top:3px;}
 		.sp-pg table.sp-pg-table{border-collapse:collapse;width:100%;}
 		.sp-pg .sp-pg-table th,.sp-pg .sp-pg-table td{padding:6px 8px;border-bottom:1px solid #f0f0f1;text-align:left;vertical-align:middle;}
 		.sp-pg .sp-pg-table tr.sel{background:#f0f6fc;}
@@ -958,6 +964,7 @@ class SP_Cal_Passages {
 			return strcasecmp( $a['nom'] . ' ' . $a['prenom'], $b['nom'] . ' ' . $b['prenom'] );
 		} );
 		$valide = $p->statut === 'valide';
+		$juges  = $this->get_juges( intval( $p->id ) );
 		$nb     = [ 'admis' => 0, 'ajourne' => 0, 'autre' => 0 ];
 		foreach ( $liste as $c ) {
 			$k = $valide ? $c['decision'] : $c['resultat']['proposition'];
@@ -977,21 +984,23 @@ class SP_Cal_Passages {
 			$calc = $prop === 'admis' ? 'Admis' : ( $prop === 'ajourne' ? 'Ajourné' : 'Incomplet' );
 			if ( $poom && isset( $r['moyenne'] ) ) $calc .= ' · ' . self::nb( $r['moyenne'] ) . '/10';
 			$a_revoir = [];
-			$manque   = 0;
+			$manque   = [];
 			foreach ( $r['criteres'] as $l ) {
-				if ( $l['statut'] === 'manquant' ) { $manque++; continue; }
+				if ( $l['statut'] === 'manquant' ) { $manque[] = $l['libelle']; continue; }
+				if ( $l['statut'] === 'egalite' ) { $manque[] = $l['libelle'] . ' (égalité à trancher)'; continue; }
 				if ( $poom ) {
 					if ( isset( $l['moyenne'] ) && $l['moyenne'] < floatval( $p->poom_plancher ) ) $a_revoir[] = $l['libelle'] . ' (' . self::nb( $l['moyenne'] ) . ')';
 				} elseif ( isset( $l['niveau'] ) && $l['niveau'] !== self::ACQUIS ) {
 					$a_revoir[] = $l['libelle'] . ( $l['niveau'] === self::NON ? ' (non acquis)' : '' );
 				}
 			}
-			if ( $prop === 'incomplet' && $manque ) $calc .= ' · ' . $manque . ' note(s) manquante(s)';
+			$sans_note = $prop === 'incomplet' && $manque ? 'Sans note : ' . implode( ', ', $manque ) : '';
 			$cls = $prop === 'admis' ? 'st-valide' : ( $prop === 'ajourne' ? 'st-ajourne' : 'st-preparation' );
 			echo '<tr><td><strong>' . esc_html( $c['nom'] ) . '</strong> ' . esc_html( $c['prenom'] ) . '</td>'
 				. '<td class="hide-sm">' . esc_html( (string) $c['categorie'] ) . '</td>'
 				. '<td>' . esc_html( (string) $c['grade_vise'] ) . '</td>'
-				. '<td><span class="sp-pg-badge ' . $cls . '">' . esc_html( $calc ) . '</span></td>';
+				. '<td><span class="sp-pg-badge ' . $cls . '">' . esc_html( $calc ) . '</span>'
+				. ( $sans_note ? '<br><small class="sp-pg-alerte">' . esc_html( $sans_note ) . '</small>' : '' ) . '</td>';
 			if ( $valide ) {
 				$dec = $c['decision'] === 'admis'
 					? '<span class="sp-pg-badge st-valide">Admis — ' . esc_html( (string) $c['grade_obtenu'] ) . '</span>'
@@ -999,8 +1008,69 @@ class SP_Cal_Passages {
 				echo '<td>' . $dec . '</td>'; // phpcs:ignore -- échappé ci-dessus
 			}
 			echo '<td class="hide-sm">' . ( $a_revoir ? esc_html( implode( ', ', $a_revoir ) ) : '<span class="sp-pg-muted">—</span>' ) . '</td></tr>';
+			echo '<tr class="sp-pg-rem-ligne" id="pg-c' . intval( $c['id'] ) . '"><td colspan="' . ( $valide ? 6 : 5 ) . '">' . $this->form_remarques( $p, $c, $juges ) . '</td></tr>'; // phpcs:ignore -- échappé dans form_remarques()
 		}
 		echo '</tbody></table></div>';
+	}
+
+	/**
+	 * Remarques des juges d'un candidat, modifiables depuis l'admin (21/12/2026) : une zone par
+	 * juge qui a écrit, plus une remarque à ajouter au nom d'un autre juge (notes prises sur
+	 * papier). Vider une zone supprime la remarque. Le juge peut encore la changer avec son lien
+	 * tant que la notation est ouverte : la dernière version enregistrée l'emporte.
+	 */
+	private function form_remarques( $p, array $c, array $juges ): string {
+		$pid  = intval( $p->id );
+		$rems = $c['resultat']['remarques'];
+		$deja = array_column( $rems, 'juge_id' );
+		$h  = '<details class="sp-pg-rem"><summary>💬 ' . ( $rems ? count( $rems ) . ' remarque(s)' : 'Aucune remarque' ) . ' — voir / modifier</summary>'
+			. '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+			. wp_nonce_field( 'sp_passage_remarques_' . $pid, '_wpnonce', true, false )
+			. '<input type="hidden" name="action" value="sp_passage_remarques">'
+			. '<input type="hidden" name="passage_id" value="' . $pid . '">'
+			. '<input type="hidden" name="candidat_id" value="' . intval( $c['id'] ) . '">';
+		foreach ( $rems as $m ) {
+			$h .= '<label><strong>' . esc_html( $m['juge'] ) . '</strong>'
+				. '<textarea name="rem[' . intval( $m['juge_id'] ) . ']" rows="2">' . esc_textarea( $m['texte'] ) . '</textarea></label>';
+		}
+		$autres = array_filter( $juges, static fn( $j ) => ! in_array( intval( $j->id ), $deja, true ) );
+		if ( $autres ) {
+			$h .= '<label>Ajouter une remarque au nom de <select name="nouveau_juge"><option value="">— juge —</option>';
+			foreach ( $autres as $j ) $h .= '<option value="' . intval( $j->id ) . '">' . esc_html( $j->nom ) . '</option>';
+			$h .= '</select><textarea name="nouvelle" rows="2" placeholder="Points forts, points à travailler…"></textarea></label>';
+		}
+		return $h . '<p class="description">Vider une zone supprime la remarque. Elle est visible par le candidat dans l\'appli (sans le nom du juge).</p>'
+			. '<button class="button">Enregistrer les remarques</button></form></details>';
+	}
+
+	public function handle_remarques(): void {
+		$pid = intval( $_POST['passage_id'] ?? 0 );
+		$this->exiger( 'sp_passage_remarques_' . $pid );
+		$p = $this->get_passage( $pid );
+		if ( ! $p || $p->statut === 'preparation' ) self::retour( [ 'passage' => $pid ] );
+		global $wpdb;
+		$cid = intval( $_POST['candidat_id'] ?? 0 );
+		$ok  = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::t( 'passage_candidats' ) . ' WHERE id = %d AND passage_id = %d', $cid, $pid ) );
+		if ( ! $ok ) self::retour( [ 'passage' => $pid ] );
+		$juges = array_map( 'intval', array_column( $this->get_juges( $pid ), 'id' ) );
+		$a_ecrire = [];
+		foreach ( (array) ( $_POST['rem'] ?? [] ) as $jid => $txt ) $a_ecrire[ intval( $jid ) ] = $txt;
+		$nj = intval( $_POST['nouveau_juge'] ?? 0 );
+		if ( $nj && trim( (string) ( $_POST['nouvelle'] ?? '' ) ) !== '' && ! isset( $a_ecrire[ $nj ] ) ) $a_ecrire[ $nj ] = $_POST['nouvelle'];
+		$te = self::t( 'passage_evaluations' );
+		foreach ( $a_ecrire as $jid => $txt ) {
+			if ( ! in_array( $jid, $juges, true ) ) continue;
+			$txt = sanitize_textarea_field( wp_unslash( (string) $txt ) );
+			$cle = [ 'candidat_id' => $cid, 'juge_id' => $jid, 'critere' => '_remarque' ];
+			if ( $txt === '' ) { $wpdb->delete( $te, $cle ); continue; }
+			$wpdb->query( $wpdb->prepare(
+				"INSERT INTO $te (candidat_id, juge_id, critere, niveau, valeur, remarque, updated_at) VALUES (%d, %d, '_remarque', NULL, NULL, %s, %s)
+				 ON DUPLICATE KEY UPDATE remarque = VALUES(remarque), updated_at = VALUES(updated_at)",
+				$cid, $jid, $txt, current_time( 'mysql' )
+			) );
+		}
+		wp_safe_redirect( self::url( [ 'passage' => $pid, 'msg' => 'rem_ok' ] ) . '#pg-c' . $cid );
+		exit;
 	}
 
 	private function bloc_liens( array $juges ): void {
