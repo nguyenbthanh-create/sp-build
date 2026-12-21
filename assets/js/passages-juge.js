@@ -47,6 +47,8 @@
 			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
 		});
 	}
+	/** Âge le jour du passage (21/12/2026), '' si inconnu. */
+	function age(c) { return c.age == null ? '' : ' <span class="pg-age">' + c.age + ' an' + (c.age > 1 ? 's' : '') + '</span>'; }
 	function nb(v) { return (Math.round(v * 100) / 100).toString().replace('.', ','); }
 
 	// ─── Serveur ────────────────────────────────────────────────────────────────
@@ -281,7 +283,7 @@
 			html += '<li class="' + (coche ? 'sel' : '') + '"><button data-act="cocher" data-id="' + c.id + '" class="pg-case" role="checkbox" aria-checked="' + coche + '" aria-label="Cocher ' + esc(c.prenom + ' ' + c.nom) + '">' + (coche ? '☑' : '☐') + '</button>'
 				+ '<button data-act="ouvrir" data-id="' + c.id + '" class="pg-ligne">'
 				+ photo(c, '')
-				+ '<span class="pg-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + (c.alerte_age ? ' <span class="pg-alerte-mini">⚠</span>' : '') + '</span>'
+				+ '<span class="pg-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + age(c) + (c.alerte_age ? ' <span class="pg-alerte-mini">⚠</span>' : '') + '</span>'
 				+ '<span class="pg-grades">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise) + '</span>'
 				+ '<span class="pg-prog' + (t && n === t ? ' fini' : '') + '">' + (S.data.moi ? n + '/' + t : '') + '</span>'
 				+ '</button></li>';
@@ -300,7 +302,7 @@
 			+ '<div class="pg-nav"><button data-act="prec" ' + (S.idx === 0 ? 'disabled' : '') + ' aria-label="Candidat précédent">◀</button>'
 			+ (S.depuisCombats ? '<button data-act="vue" data-v="combats" class="pg-nav-liste">🥊 Retour aux combats</button>' : '<button data-act="vue" data-v="liste" class="pg-nav-liste">☰ Retour à la liste <small>' + (S.cat === '*sel' ? 'Ma sélection · ' : '') + (S.idx + 1) + '/' + liste.length + '</small></button>')
 			+ '<button data-act="suiv" ' + (S.idx >= liste.length - 1 ? 'disabled' : '') + '>▶</button></div>'
-			+ '<div class="pg-cand-tete">' + photo(c, 'pg-photo-xl') + '<h2 class="pg-cand">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</h2></div>'
+			+ '<div class="pg-cand-tete">' + photo(c, 'pg-photo-xl') + '<h2 class="pg-cand">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + age(c) + '</h2></div>'
 			+ '<div class="pg-grades pg-grades-xl">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise)
 			+ (c.mode === 'poom' ? ' <span class="pg-tag">notes /10</span>' : '') + '</div>';
 		if (c.alerte_age) html += '<div class="pg-alerte">⚠ Trop jeune de ' + c.alerte_age + ' an' + (c.alerte_age > 1 ? 's' : '') + ' pour ce grade (âge conseillé du Parcours).</div>';
@@ -515,7 +517,7 @@
 		if (!c) return '<span class="pg-cb-nom">Candidat retiré</span>';
 		var fini = cpt.prevus[id] && cpt.faits[id] >= cpt.prevus[id];
 		return '<button data-act="cb-noter" data-id="' + c.id + '" class="pg-cb-c' + (grand ? ' grand' : '') + '">' + photo(c, grand ? 'pg-photo-xl' : '')
-			+ '<span class="pg-cb-txt"><span class="pg-cb-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + '</span>'
+			+ '<span class="pg-cb-txt"><span class="pg-cb-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + age(c) + '</span>'
 			+ '<span class="pg-grades">' + ceinture(c.grade_actuel) + '</span>'
 			+ '<span class="pg-cb-etat' + (fini ? ' fini' : '') + '">' + (fini ? '✏️ Combats finis : à noter' : (cpt.faits[id] || 0) + '/' + (cpt.prevus[id] || 0) + ' combat' + ((cpt.prevus[id] || 0) > 1 ? 's' : '')) + '</span></span></button>';
 	}
@@ -682,7 +684,7 @@
 			var desacc = r.criteres.some(function (l) { return l.desaccord || l.statut === 'egalite'; });
 			html += '<div class="pg-res' + (r.proposition === 'incomplet' ? ' incomplet' : '') + '">'
 				+ '<button class="pg-res-ligne" data-act="deplier" data-id="' + c.id + '">' + photo(c, '')
-				+ '<span class="pg-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + (c.alerte_age ? ' <span class="pg-alerte-mini">⚠ ' + c.alerte_age + ' an' + (c.alerte_age > 1 ? 's' : '') + '</span>' : '') + (desacc ? ' <span class="pg-desacc">≠</span>' : '') + '</span>'
+				+ '<span class="pg-nom">' + esc(c.prenom) + ' ' + esc(c.nom.toUpperCase()) + age(c) + (c.alerte_age ? ' <span class="pg-alerte-mini">⚠ ' + c.alerte_age + ' an' + (c.alerte_age > 1 ? 's' : '') + '</span>' : '') + (desacc ? ' <span class="pg-desacc">≠</span>' : '') + '</span>'
 				+ '<span class="pg-grades">' + ceinture(c.grade_actuel) + ' → ' + ceinture(c.grade_vise) + '</span>'
 				+ '<span class="pg-prop ' + PROP[r.proposition][1] + '">' + PROP[r.proposition][0] + (r.moyenne != null ? ' · ' + nb(r.moyenne) : '') + '</span></button>';
 

@@ -196,3 +196,7 @@ input:disabled, textarea:disabled { opacity: .6; }
 .pg-cb-lien { background: none; border: 0; padding: 4px 0; text-align: left; color: var(--txt); font-weight: 600; text-decoration: underline; text-decoration-color: rgba(255,255,255,.25); }
 .pg-cb-lien.fini { color: #fbbf24; }
 .pg-cb-liste li.fait .pg-cb-lien.fini { opacity: 1; }
+
+/* Âge du candidat le jour du passage (21/12/2026) */
+.pg-age { font-weight: 400; font-size: .8em; color: #64748b; white-space: nowrap; margin-left: .35em; }
+.pg-cand .pg-age { font-size: .6em; }

@@ -385,9 +385,10 @@ class SP_Cal_Passages {
 	 * de la fiche adhérent (usage interne au jury : pas de diffusion, le droit à l'image n'entre
 	 * pas en jeu), avec son recadrage.
 	 */
-	private function enrichir( array $cands ): array {
+	private function enrichir( array $cands, string $date = '' ): array {
 		global $wpdb;
 		if ( ! $cands ) return $cands;
+		$date = $date ?: current_time( 'Y-m-d' );
 		$ids  = implode( ',', array_unique( array_map( 'intval', array_column( $cands, 'eleve_id' ) ) ) );
 		$els  = [];
 		foreach ( $wpdb->get_results( 'SELECT * FROM ' . $this->db->table_eleves() . " WHERE id IN ($ids)" ) as $el ) $els[ intval( $el->id ) ] = $el;
@@ -399,6 +400,7 @@ class SP_Cal_Passages {
 			$c->photo       = '';
 			$c->photo_style = '';
 			$el = $els[ intval( $c->eleve_id ) ] ?? null;
+			$c->age = $el ? self::age_a( $el, $date ) : null; // âge le jour du passage (21/12/2026)
 			if ( $el && ! empty( $el->photo_url ) ) {
 				$aid = attachment_url_to_postid( $el->photo_url );
 				$url = $aid ? wp_get_attachment_image_url( $aid, 'medium' ) : '';
@@ -551,7 +553,7 @@ class SP_Cal_Passages {
 	/** Résultats de tous les candidats d'un passage (écran de validation). */
 	private function resultats( $passage ): array {
 		global $wpdb;
-		$cands = $this->enrichir( $this->get_candidats( intval( $passage->id ) ) );
+		$cands = $this->enrichir( $this->get_candidats( intval( $passage->id ) ), (string) $passage->date );
 		$noms  = [];
 		foreach ( $this->get_juges( intval( $passage->id ) ) as $j ) $noms[ intval( $j->id ) ] = $j->nom;
 
@@ -696,6 +698,7 @@ class SP_Cal_Passages {
 			'rang'         => isset( $c->rang ) ? intval( $c->rang ) : -1,
 			'photo'        => (string) ( $c->photo ?? '' ),
 			'photo_style'  => (string) ( $c->photo_style ?? '' ),
+			'age'          => isset( $c->age ) ? $c->age : null,
 		];
 	}
 
@@ -1810,7 +1813,7 @@ class SP_Cal_Passages {
 	public function ajax_data(): void {
 		[ $p, $juge, $peut_valider ] = $this->contexte();
 		global $wpdb;
-		$cands = $this->enrichir( $this->get_candidats( intval( $p->id ) ) );
+		$cands = $this->enrichir( $this->get_candidats( intval( $p->id ) ), (string) $p->date );
 		$mes   = [];
 		if ( $juge && $cands ) {
 			$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . self::t( 'passage_evaluations' ) . ' WHERE juge_id = %d', intval( $juge->id ) ) );
@@ -2018,7 +2021,7 @@ class SP_Cal_Passages {
 			if ( $p->statut !== 'ouvert' ) wp_send_json_error( 'La notation n\'est pas ouverte.', 409 );
 			if ( $op === 'tirer' ) {
 				$ids = array_values( array_unique( array_filter( array_map( 'intval', explode( ',', (string) wp_unslash( $_POST['candidats'] ?? '' ) ) ) ) ) );
-				$cands = array_values( array_filter( $this->enrichir( $this->get_candidats( $pid ) ), static function ( $c ) use ( $ids ) {
+				$cands = array_values( array_filter( $this->enrichir( $this->get_candidats( $pid ), (string) $p->date ), static function ( $c ) use ( $ids ) {
 					return in_array( intval( $c->id ), $ids, true );
 				} ) );
 				if ( count( $cands ) < 2 ) wp_send_json_error( 'Cochez au moins 2 candidats de votre table.', 400 );
