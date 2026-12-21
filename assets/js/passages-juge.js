@@ -234,7 +234,7 @@
 		if (!g.trim()) return 'sans grade';
 		if (/poom/.test(g)) return g.replace(/\*/g, '').trim();
 		if (/\bdan\b/.test(g)) return 'noire';
-		return g.replace(/\*/g, '').replace(/\(.*?\)/g, '').replace(/^\s*\d+\s*(e\s*r|er|ère|re|ème|eme|e)?\b/, '').replace(/ceinture/, '').replace(/\s+/g, ' ').trim() || 'sans grade';
+		return g.replace(/\*/g, '').replace(/\(.*?\)/g, '').replace(/^\s*\d+\s*(e\s*r|er|ère|re|ème|eme|e)?\b/, '').replace(/ceinture|keup/g, '').replace(/\s+/g, ' ').trim() || 'sans grade';
 	}
 	/** Couleurs présentes dans la catégorie affichée, dans l'ordre des ceintures : [ [cle, grade exemple], … ]. */
 	function couleursPresentes() {
