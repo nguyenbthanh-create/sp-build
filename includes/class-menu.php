@@ -41,6 +41,7 @@ class SP_Cal_Menu {
 		],
 		'Grades & compétition' => [
 			'sp-cal-passages' => 'Passages de grade',
+			'sp-cal-dan'      => 'Candidats 1er Dan',
 			'sp-cal-palmares' => 'Palmarès',
 		],
 		'Encadrement' => [
