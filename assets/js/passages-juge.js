@@ -668,14 +668,35 @@
 		});
 	}
 
-	/** Décision par défaut = proposition du calcul, tant que le président ne l'a pas changée. */
+	/**
+	 * Décisions = celles enregistrées sur le site (21/12/2026, demande de l'utilisateur) : chaque
+	 * « Admis » / « Ajourné » est envoyé tout de suite, candidat par candidat ; la proposition du
+	 * calcul n'est plus qu'une indication. Les fiches ne sont écrites qu'à la clôture du passage.
+	 */
 	function majDecisions() {
 		S.res.candidats.forEach(function (c) {
-			var d = S.decisions[c.id];
-			if (c.decision) { S.decisions[c.id] = { decision: c.decision, grade: c.grade_obtenu || c.grade_vise, manuel: true }; return; }
-			if (d && d.manuel) return;
-			var prop = c.resultat.proposition;
-			S.decisions[c.id] = prop === 'admis' || prop === 'ajourne' ? { decision: prop, grade: c.grade_vise, manuel: false } : { decision: '', grade: c.grade_vise, manuel: false };
+			S.decisions[c.id] = { decision: c.decision || '', grade: c.grade_obtenu || c.grade_vise };
+		});
+	}
+
+	/** Enregistre une ou plusieurs décisions ({ id: { decision, grade } }) ; l'écran suit la réponse du site. */
+	function decider(dec) {
+		var avant = {};
+		Object.keys(dec).forEach(function (id) {
+			avant[id] = S.decisions[id] ? { decision: S.decisions[id].decision, grade: S.decisions[id].grade } : { decision: '', grade: '' };
+			S.decisions[id] = { decision: dec[id].decision, grade: dec[id].grade, envoi: true };
+		});
+		rendre();
+		post('decider', { decisions: JSON.stringify(dec) }).then(function (r) {
+			if (r.ok) {
+				var rec = r.data.decisions || {};
+				S.res.candidats.forEach(function (c) { if (rec[c.id]) { c.decision = rec[c.id].decision; c.grade_obtenu = rec[c.id].grade_obtenu; } });
+				majDecisions();
+			} else {
+				Object.keys(avant).forEach(function (id) { S.decisions[id] = avant[id]; });
+				afficherToast('⚠️ ' + (r.reseau ? 'Pas de connexion : décision non enregistrée.' : (r.data || 'Erreur')));
+			}
+			rendre();
 		});
 	}
 
@@ -715,6 +736,7 @@
 			if (S.resCat && c.categorie !== S.resCat) return false;
 			return !rq || spTrouve(c.prenom + ' ' + c.nom, rq);
 		}));
+		S.resVisibles = rvis;
 		if (rvis.length < S.res.candidats.length) {
 			html += '<p class="pg-aide">' + rvis.length + ' candidat' + (rvis.length > 1 ? 's' : '') + ' affiché' + (rvis.length > 1 ? 's' : '') + ' sur ' + S.res.candidats.length + '.</p>';
 		}
@@ -766,14 +788,21 @@
 				html += '<button data-act="dec" data-id="' + c.id + '" data-v="admis" class="ok' + (d.decision === 'admis' ? ' on' : '') + '">Admis</button>'
 					+ '<button data-act="dec" data-id="' + c.id + '" data-v="ajourne" class="non' + (d.decision === 'ajourne' ? ' on' : '') + '">Ajourné</button>';
 				if (d.decision === 'admis') html += '<input type="text" data-act="grade" data-id="' + c.id + '" value="' + esc(d.grade || '') + '" title="Grade obtenu (modifiable pour un saut)">';
+				if (d.decision) html += '<button data-act="dec" data-id="' + c.id + '" data-v="" class="pg-effacer" title="Retirer la décision">✕</button>'
+					+ '<small class="pg-dec-etat">' + (d.envoi ? 'enregistrement…' : '✓ enregistré') + '</small>';
 			}
 			html += '</div></div>';
 		});
 
 		if (valide) html += vuePrevenir();
 		if (ouvert) {
-			html += '<div class="pg-valider"><button data-act="valider" class="pg-btn pg-btn-xl"' + (sansDecision ? ' disabled' : '') + '>Valider les grades</button>'
-				+ '<p class="pg-aide">' + (sansDecision ? sansDecision + ' candidat' + (sansDecision > 1 ? 's' : '') + ' sans décision.' : 'Les grades des admis seront écrits sur leur fiche ; le passage sera ensuite verrouillé.') + '</p></div>';
+			// Raccourci : reprendre la proposition du calcul pour les candidats affichés encore sans décision.
+			var aProp = rvis.filter(function (c) { var pr = c.resultat.proposition; return !(S.decisions[c.id] || {}).decision && (pr === 'admis' || pr === 'ajourne'); });
+			html += '<div class="pg-valider">';
+			if (aProp.length) html += '<button data-act="dec-props" class="pg-btn pg-btn-sec">Reprendre la proposition pour ' + aProp.length + ' candidat' + (aProp.length > 1 ? 's' : '') + ' affiché' + (aProp.length > 1 ? 's' : '') + '</button>';
+			html += '<button data-act="valider" class="pg-btn pg-btn-xl"' + (sansDecision ? ' disabled' : '') + '>Clore le passage et écrire les grades</button>'
+				+ '<p class="pg-aide">Chaque décision est enregistrée dès qu\'on la touche ; rien n\'est écrit sur les fiches avant la clôture. '
+				+ (sansDecision ? sansDecision + ' candidat' + (sansDecision > 1 ? 's' : '') + ' encore sans décision.' : 'Tous les candidats ont une décision : la clôture écrira le grade des admis sur leur fiche et verrouillera le passage.') + '</p></div>';
 		}
 		return html;
 	}
@@ -911,8 +940,20 @@
 		if (act === 'actualiser') { chargerResultats(); return; }
 		if (act === 'deplier') { var k = b.getAttribute('data-id'); S.ouverts[k] = !S.ouverts[k]; rendre(); return; }
 		if (act === 'dec') {
-			var d = S.decisions[b.getAttribute('data-id')] || (S.decisions[b.getAttribute('data-id')] = { grade: '' });
-			d.decision = v; d.manuel = true; rendre(); return;
+			var idd = b.getAttribute('data-id'), d0 = S.decisions[idd] || {}, cd = null, o = {};
+			S.res.candidats.forEach(function (x) { if (String(x.id) === idd) cd = x; });
+			if (d0.decision === v) return;
+			o[idd] = { decision: v, grade: d0.grade || (cd ? cd.grade_vise : '') };
+			decider(o); return;
+		}
+		if (act === 'dec-props') {
+			var lot = {}, n = 0;
+			(S.resVisibles || []).forEach(function (x) {
+				var pr = x.resultat.proposition;
+				if (!(S.decisions[x.id] || {}).decision && (pr === 'admis' || pr === 'ajourne')) { lot[x.id] = { decision: pr, grade: x.grade_vise }; n++; }
+			});
+			if (!n || !window.confirm('Reprendre la proposition du calcul pour ' + n + ' candidat(s) affiché(s) sans décision ?')) return;
+			decider(lot); return;
 		}
 		if (act === 'arb') {
 			b.disabled = true;
@@ -924,16 +965,12 @@
 			return;
 		}
 		if (act === 'valider') {
-			var dec = {}, nA = 0, nJ = 0;
-			S.res.candidats.forEach(function (x) {
-				var dd = S.decisions[x.id];
-				dec[x.id] = { decision: dd.decision, grade: dd.grade || '' };
-				if (dd.decision === 'admis') nA++; else nJ++;
-			});
-			if (!window.confirm('Valider le passage ?\n\n' + nA + ' admis, ' + nJ + ' ajourné(s).\nLes grades des admis seront écrits sur leur fiche et le passage sera verrouillé.')) return;
-			b.disabled = true; b.textContent = 'Validation…';
-			post('valider', { decisions: JSON.stringify(dec) }).then(function (r) {
-				if (r.ok) { S.res.candidats = r.data.candidats; S.data.passage = r.data.passage; majDecisions(); ecrire('d', S.data); afficherToast('✅ Grades validés.'); }
+			var nA = 0, nJ = 0;
+			S.res.candidats.forEach(function (x) { if ((S.decisions[x.id] || {}).decision === 'admis') nA++; else nJ++; });
+			if (!window.confirm('Clore le passage ?\n\n' + nA + ' admis, ' + nJ + ' ajourné(s).\nLes grades des admis seront écrits sur leur fiche et le passage sera verrouillé.')) return;
+			b.disabled = true; b.textContent = 'Clôture…';
+			post('valider', {}).then(function (r) {
+				if (r.ok) { S.res.candidats = r.data.candidats; S.data.passage = r.data.passage; majDecisions(); ecrire('d', S.data); afficherToast('✅ Passage clos : grades écrits sur les fiches.'); }
 				else afficherToast('⚠️ ' + (r.data || 'Erreur'));
 				rendre();
 			});
@@ -957,8 +994,8 @@
 			return;
 		}
 		if (t.getAttribute('data-act') === 'grade') {
-			var d = S.decisions[t.getAttribute('data-id')];
-			if (d) { d.grade = t.value.trim(); d.manuel = true; }
+			var idg = t.getAttribute('data-id'), dg = S.decisions[idg], og = {};
+			if (dg && dg.decision === 'admis' && t.value.trim() !== dg.grade) { og[idg] = { decision: 'admis', grade: t.value.trim() }; decider(og); }
 		}
 	});
 

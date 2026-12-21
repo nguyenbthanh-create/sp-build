@@ -69,7 +69,7 @@ class SP_Cal_Passages {
 		add_action( 'template_redirect', [ $this, 'maybe_render_app' ], 1 );
 
 		// Appels de la page du juge : jeton personnel (juges sans compte) ou admin connecté.
-		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'valider', 'combats', 'prevenir' ] as $a ) {
+		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'decider', 'valider', 'combats', 'prevenir' ] as $a ) {
 			add_action( 'wp_ajax_sp_passage_' . $a,        [ $this, 'ajax_' . $a ] );
 			add_action( 'wp_ajax_nopriv_sp_passage_' . $a, [ $this, 'ajax_' . $a ] );
 		}
@@ -979,10 +979,10 @@ class SP_Cal_Passages {
 		echo '<div class="sp-pg-box"><h2>📊 Résultats</h2><p class="description">'
 			. ( $valide
 				? sprintf( '%d admis, %d ajourné(s)%s. Décisions validées par le jury.', $nb['admis'], $nb['ajourne'], $nb['autre'] ? ', ' . $nb['autre'] . ' sans décision' : '' )
-				: sprintf( 'Calcul en cours, d\'après les notes déjà saisies : %d admis, %d ajourné(s), %d incomplet(s). La décision finale se prend sur l\'écran du président.', $nb['admis'], $nb['ajourne'], $nb['autre'] ) )
+				: sprintf( 'Calcul en cours, d\'après les notes déjà saisies : %d admis, %d ajourné(s), %d incomplet(s). Décisions enregistrées par le président : %d sur %d (écrites sur les fiches à la clôture).', $nb['admis'], $nb['ajourne'], $nb['autre'], count( array_filter( $liste, static fn( $c ) => $c['decision'] !== '' ) ), count( $liste ) ) )
 			. '</p>';
 		echo '<table class="sp-pg-table"><thead><tr><th>Candidat</th><th class="hide-sm">Catégorie</th><th>Grade visé</th><th>Calcul</th>'
-			. ( $valide ? '<th>Décision</th>' : '' ) . '<th class="hide-sm">Points à retravailler</th></tr></thead><tbody>';
+			. '<th>Décision' . ( $valide ? '' : ' (enregistrée, écrite à la clôture)' ) . '</th><th class="hide-sm">Points à retravailler</th></tr></thead><tbody>';
 		foreach ( $liste as $c ) {
 			$r    = $c['resultat'];
 			$poom = $c['mode'] === 'poom';
@@ -1007,14 +1007,14 @@ class SP_Cal_Passages {
 				. '<td>' . esc_html( (string) $c['grade_vise'] ) . '</td>'
 				. '<td><span class="sp-pg-badge ' . $cls . '">' . esc_html( $calc ) . '</span>'
 				. ( $sans_note ? '<br><small class="sp-pg-alerte">' . esc_html( $sans_note ) . '</small>' : '' ) . '</td>';
-			if ( $valide ) {
+			{
 				$dec = $c['decision'] === 'admis'
 					? '<span class="sp-pg-badge st-valide">Admis — ' . esc_html( (string) $c['grade_obtenu'] ) . '</span>'
 					: ( $c['decision'] === 'ajourne' ? '<span class="sp-pg-badge st-ajourne">Ajourné</span>' : '<span class="sp-pg-muted">—</span>' );
 				echo '<td>' . $dec . '</td>'; // phpcs:ignore -- échappé ci-dessus
 			}
 			echo '<td class="hide-sm">' . ( $a_revoir ? esc_html( implode( ', ', $a_revoir ) ) : '<span class="sp-pg-muted">—</span>' ) . '</td></tr>';
-			echo '<tr class="sp-pg-rem-ligne" id="pg-c' . intval( $c['id'] ) . '"><td colspan="' . ( $valide ? 6 : 5 ) . '">' . $this->form_remarques( $p, $c, $juges ) . '</td></tr>'; // phpcs:ignore -- échappé dans form_remarques()
+			echo '<tr class="sp-pg-rem-ligne" id="pg-c' . intval( $c['id'] ) . '"><td colspan="6">' . $this->form_remarques( $p, $c, $juges ) . '</td></tr>'; // phpcs:ignore -- échappé dans form_remarques()
 		}
 		echo '</tbody></table></div>';
 	}
@@ -2428,32 +2428,62 @@ class SP_Cal_Passages {
 	 * (SpCalPro_DB::save_exam_passage(), comme l'ancien module), la note de la présence à
 	 * l'examen (frise de la fiche), puis verrouille le passage.
 	 */
+	/**
+	 * Décision du président, candidat par candidat (demande de l'utilisateur du 21/12/2026) :
+	 * enregistrée tout de suite sur le candidat (decision + grade obtenu), sans rien écrire sur
+	 * la fiche adhérent ni dans l'historique. L'écriture se fait à la clôture (ajax_valider).
+	 * decisions = { candidat_id: { decision: 'admis' | 'ajourne' | '', grade } } (un ou plusieurs).
+	 */
+	public function ajax_decider(): void {
+		[ $p, , $peut_valider ] = $this->contexte();
+		if ( ! $peut_valider ) wp_send_json_error( 'Réservé au président de jury.', 403 );
+		if ( $p->statut !== 'ouvert' ) wp_send_json_error( 'Ce passage n\'est pas ouvert.', 409 );
+		global $wpdb;
+		$decisions = json_decode( wp_unslash( (string) ( $_POST['decisions'] ?? '' ) ), true );
+		if ( ! is_array( $decisions ) || ! $decisions ) wp_send_json_error( 'Décision manquante.', 400 );
+		$cands = [];
+		foreach ( $this->get_candidats( intval( $p->id ) ) as $c ) $cands[ intval( $c->id ) ] = $c;
+		$out = [];
+		foreach ( $decisions as $cid => $d ) {
+			$c = $cands[ intval( $cid ) ] ?? null;
+			if ( ! $c || ! is_array( $d ) ) continue;
+			$dec = (string) ( $d['decision'] ?? '' );
+			if ( ! in_array( $dec, [ 'admis', 'ajourne', '' ], true ) ) continue;
+			$g = $dec === 'admis' ? trim( sanitize_text_field( (string) ( $d['grade'] ?? '' ) ) ) : '';
+			if ( $dec === 'admis' && $g === '' ) $g = (string) $c->grade_vise;
+			if ( $dec === 'admis' && ( $g === '' || self::est_dan( $g ) ) ) {
+				wp_send_json_error( 'Grade obtenu manquant ou invalide pour ' . $c->prenom . ' ' . $c->nom . '.', 400 );
+			}
+			$wpdb->update( self::t( 'passage_candidats' ), [ 'decision' => $dec, 'grade_obtenu' => $g ], [ 'id' => intval( $c->id ) ] );
+			$out[ intval( $c->id ) ] = [ 'decision' => $dec, 'grade_obtenu' => $g ];
+		}
+		wp_send_json_success( [ 'decisions' => $out ] );
+	}
+
+	/**
+	 * Clôture du passage : reprend les décisions déjà enregistrées (ajax_decider), exige une
+	 * décision pour chaque candidat, puis écrit le grade des admis sur leur fiche et l'historique
+	 * des examens, et verrouille le passage.
+	 */
 	public function ajax_valider(): void {
 		[ $p, $juge, $peut_valider ] = $this->contexte();
 		if ( ! $peut_valider ) wp_send_json_error( 'Réservé au président de jury.', 403 );
 		if ( $p->statut !== 'ouvert' ) wp_send_json_error( 'Ce passage n\'est pas ouvert à la validation.', 409 );
 		global $wpdb;
-		$decisions = json_decode( wp_unslash( (string) ( $_POST['decisions'] ?? '' ) ), true );
-		if ( ! is_array( $decisions ) ) wp_send_json_error( 'Décisions manquantes.', 400 );
 
 		$cands = $this->get_candidats( intval( $p->id ) );
+		$sans  = array_filter( $cands, static fn( $c ) => ! in_array( $c->decision, [ 'admis', 'ajourne' ], true ) );
+		if ( $sans ) wp_send_json_error( count( $sans ) . ' candidat(s) sans décision : le passage ne peut pas être clos.', 400 );
 		foreach ( $cands as $c ) {
-			$d = $decisions[ $c->id ] ?? null;
-			if ( ! $d || ! in_array( $d['decision'] ?? '', [ 'admis', 'ajourne' ], true ) ) {
-				wp_send_json_error( 'Décision manquante pour ' . $c->prenom . ' ' . $c->nom . '.', 400 );
-			}
-			$g = trim( sanitize_text_field( (string) ( $d['grade'] ?? '' ) ) );
-			if ( $d['decision'] === 'admis' && ( $g === '' || self::est_dan( $g ) ) ) {
+			if ( $c->decision === 'admis' && ( trim( (string) $c->grade_obtenu ) === '' || self::est_dan( (string) $c->grade_obtenu ) ) ) {
 				wp_send_json_error( 'Grade obtenu manquant ou invalide pour ' . $c->prenom . ' ' . $c->nom . '.', 400 );
 			}
 		}
 
 		$tpe = $this->db->table_presences_eleves();
 		foreach ( $cands as $c ) {
-			$d     = $decisions[ $c->id ];
-			$admis = $d['decision'] === 'admis';
-			$g     = $admis ? trim( sanitize_text_field( (string) $d['grade'] ) ) : '';
-			$wpdb->update( self::t( 'passage_candidats' ), [ 'decision' => $d['decision'], 'grade_obtenu' => $g ], [ 'id' => intval( $c->id ) ] );
+			$admis = $c->decision === 'admis';
+			$g     = $admis ? trim( (string) $c->grade_obtenu ) : '';
 			$this->db->save_exam_passage( intval( $p->event_id ), intval( $c->eleve_id ), $admis ? 1 : 0, $g );
 			if ( $admis && $p->event_id ) {
 				$wpdb->query( $wpdb->prepare(
