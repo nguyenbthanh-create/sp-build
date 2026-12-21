@@ -1085,6 +1085,7 @@ class SpCalPro_Notifications {
 
         // ── Construire la map : eleve_id → liste des annulations qui le concernent ──
         $map = array();
+        $push = array(); // eleve_id => [ items ] : notifications sur le téléphone (21/12/2026), adresse e-mail ou non
 
         foreach ( $annulations as $item ) {
             // Avant : categorie_saisie = catégorie du créneau, à l'identique — un créneau
@@ -1092,6 +1093,7 @@ class SpCalPro_Notifications {
             $eleves = $this->db->get_eleves_concernes_creneau( $item );
 
             foreach ( $eleves as $el ) {
+                $push[ intval( $el->id ) ][ ( $item['event_id'] ?? '' ) . '|' . ( $item['date'] ?? '' ) . '|' . ( $item['heure_debut'] ?? '' ) ] = $item;
                 $dest = ! empty( $el->email_parent ) ? $el->email_parent : $el->email;
                 if ( ! $dest || ! is_email( $dest ) ) continue;
                 if ( ! isset( $map[ $el->id ] ) ) {
@@ -1160,7 +1162,60 @@ class SpCalPro_Notifications {
             $envois[] = array( $dest, $subject, $body, $headers );
         }
 
+        $this->push_annulations( $push );
         return $this->envoyer_lot( $envois, 'Annulation de cours' );
+    }
+
+    /* ══════════════════════════════════════════════════════════════════════
+       NOTIFICATIONS SUR LE TÉLÉPHONE — ANNULATIONS (21/12/2026)
+       $par_eleve = eleve_id => [ items { date, titre, heure_debut, motif } ].
+       Un message par téléphone abonné (le sien ou celui d'un parent de la même famille),
+       cours dédoublonnés. Ne bloque jamais l'envoi des e-mails : erreurs ignorées.
+       $resume : texte imposé (annulation par lot), sinon détail des cours.
+    ══════════════════════════════════════════════════════════════════════ */
+    public $push_bilan = null;
+
+    private function push_annulations( array $par_eleve, string $titre = '', string $resume = '' ) {
+        $this->push_bilan = null;
+        if ( ! $par_eleve || ! class_exists( 'SpCalPro_WebPush' ) ) return;
+        try {
+            $abos = SpCalPro_WebPush::abonnements( array_keys( $par_eleve ) );
+            if ( ! $abos ) return;
+            $jours = array( 1 => 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.' );
+            $ligne = static function ( $it ) use ( $jours ) {
+                $ts = strtotime( ( $it['date'] ?? '' ) . ' 12:00:00 UTC' );
+                $d  = $ts ? $jours[ intval( gmdate( 'N', $ts ) ) ] . ' ' . gmdate( 'd/m', $ts ) : '';
+                $h  = ! empty( $it['heure_debut'] ) ? ' ' . substr( (string) $it['heure_debut'], 0, 5 ) : '';
+                return trim( wp_unslash( (string) ( $it['titre'] ?? 'Cours' ) ) . ' — ' . $d . $h, ' —' );
+            };
+            $icone = get_option( 'sp_cal_logo_url', '' ) ?: '/favicon.ico';
+            $lot   = array();
+            foreach ( $abos as $a ) {
+                $items = array();
+                foreach ( $a['eleves'] as $eid ) foreach ( $par_eleve[ $eid ] ?? array() as $k => $it ) $items[ $k ] = $it;
+                if ( ! $items ) continue;
+                $items = array_values( $items );
+                $n     = count( $items );
+                if ( $resume !== '' ) {
+                    $corps = $resume;
+                } elseif ( $n === 1 ) {
+                    $motif = trim( wp_unslash( (string) ( $items[0]['motif'] ?? '' ) ) );
+                    $corps = $ligne( $items[0] ) . ( $motif !== '' ? "\n" . $motif : '' );
+                } else {
+                    $corps = implode( "\n", array_map( $ligne, array_slice( $items, 0, 4 ) ) ) . ( $n > 4 ? "\n… et " . ( $n - 4 ) . ' autre(s)' : '' );
+                }
+                $lot[] = array( 'sub' => $a['sub'], 'message' => array(
+                    'title' => $titre !== '' ? $titre : ( $n > 1 ? '🚫 ' . $n . ' cours annulés' : '🚫 Cours annulé' ),
+                    'body'  => mb_substr( $corps, 0, 300 ),
+                    'icon'  => $icone,
+                    'url'   => home_url( '/app/' ),
+                    'tag'   => 'spcal-annul-' . md5( $titre . $corps ),
+                ) );
+            }
+            if ( $lot ) $this->push_bilan = SpCalPro_WebPush::envoyer_lot( $lot );
+        } catch ( \Throwable $e ) {
+            $this->push_bilan = null; // la notification ne doit jamais empêcher les e-mails de partir
+        }
     }
 
     /**
@@ -1241,12 +1296,14 @@ class SpCalPro_Notifications {
             ? 'les jours fériés de la saison'
             : 'du ' . gmdate( 'd/m', strtotime( $debut . ' 12:00:00 UTC' ) ) . ' au ' . gmdate( 'd/m/Y', strtotime( $fin . ' 12:00:00 UTC' ) );
         $envois  = array();
+        $push_lot = array();
 
         foreach ( $eleves as $el ) {
             $saisie = trim( (string) ( $el->categorie_saisie ?? '' ) );
             $age    = trim( (string) ( $el->categorie_age ?? '' ) );
             $siens  = array_values( array_filter( $annules,   fn( $o ) => $this->db->creneau_concerne( $o, $saisie, $age ) ) );
             if ( ! $siens ) continue;
+            $push_lot[ intval( $el->id ) ] = $siens; // notifications sur le téléphone (21/12/2026)
             $gardes = array_values( array_filter( $maintenus, fn( $o ) => $this->db->creneau_concerne( $o, $saisie, $age ) ) );
             $dest   = ! empty( $el->email_parent ) ? $el->email_parent : $el->email;
             if ( ! $dest || ! is_email( $dest ) ) continue;
@@ -1289,6 +1346,8 @@ class SpCalPro_Notifications {
                     . ', ' . count( $gardes ) . ' maintenu' . ( count( $gardes ) > 1 ? 's' : '' );
             $envois[] = array( $dest, $subject, $body, $headers );
         }
+        $this->push_annulations( $push_lot, $feries ? '🚫 Jours fériés : cours annulés' : '🚫 Cours annulés ' . $periode,
+            ( $motif !== '' ? $motif . "\n" : '' ) . 'Le détail de vos cours est dans l\'e-mail du club et l\'application.' );
         return $this->envoyer_lot( $envois, 'Annulation par lot ' . $periode );
     }
 

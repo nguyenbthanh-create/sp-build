@@ -29,6 +29,7 @@ require_once SP_CAL_PRO_PATH . 'includes/class-calendar.php';
 require_once SP_CAL_PRO_PATH . 'includes/class-planning.php';
 require_once SP_CAL_PRO_PATH . 'includes/class-api.php';
 require_once SP_CAL_PRO_PATH . 'includes/class-notifications.php';
+require_once SP_CAL_PRO_PATH . 'includes/class-webpush.php'; // notifications sur le téléphone (21/12/2026)
 require_once SP_CAL_PRO_PATH . 'includes/class-pdf.php';
 require_once SP_CAL_PRO_PATH . 'includes/class-token.php';
 require_once SP_CAL_PRO_PATH . 'includes/class-updater.php';

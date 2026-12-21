@@ -289,3 +289,12 @@
 .spcal-annul-oui:disabled,.spcal-annul-non:disabled{opacity:.45;cursor:default;}
 
 .spcal-pg-nouveau{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:#ef4444;color:#fff;font-size:11px;font-weight:700;text-transform:none;letter-spacing:0;vertical-align:middle;}
+
+/* Notifications sur le téléphone (21/12/2026) */
+.spcal-notif{background:#0f2a40;border:1px solid #0f70b7;border-radius:12px;padding:14px 16px;margin-bottom:20px;color:#fff;font-size:14px;}
+.spcal-notif p{margin:6px 0 10px;color:rgba(255,255,255,.75);line-height:1.45;}
+.spcal-notif-tit{font-weight:700;font-size:15px;}
+.spcal-notif-btn{background:#0f70b7;color:#fff;border:0;border-radius:10px;padding:11px 16px;font-weight:700;font-size:15px;margin-right:8px;}
+.spcal-notif-sec{background:transparent;color:rgba(255,255,255,.6);border:1px solid rgba(255,255,255,.2);border-radius:10px;padding:10px 14px;font-size:14px;}
+.spcal-notif-ok{background:#1a1a1a;border-color:#22c55e;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;}
+.spcal-notif-lien{background:none;border:0;color:#7cc0f5;text-decoration:underline;font-size:13px;padding:4px 0;}

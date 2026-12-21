@@ -170,7 +170,9 @@ function ouvrirSession(token) {
             spCalManifestPour(token);
             renderApp();
             registerSW();
-            spCalSetupPush();
+            // 21/12/2026 : plus d'abonnement automatique (demande d'autorisation sans geste) ; on ne
+            // rafraîchit que si l'autorisation est déjà donnée. Sinon : bouton sur l'accueil.
+            if (window.Notification && Notification.permission === 'granted') spCalSetupPush();
         })
         .catch(function(err) {
             STORE.del('spcal_jwt');
@@ -405,6 +407,7 @@ function renderAccueil() {
         ficheWrap.innerHTML = '';
         ficheWrap.appendChild(a);
     }
+    renderNotif();
     renderSanta();
     renderQcmDan();
     renderCartesClub();
@@ -1740,10 +1743,10 @@ function spCalLoadDispos() {
 
 
 /* ── Push subscription ───────────────────────────────────────── */
+/* Abonne ce téléphone et l'enregistre sur la fiche ouverte. Promesse : l'abonnement, ou null. */
 function spCalSetupPush() {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-    if (!CFG.vapidPublic) return;
-    navigator.serviceWorker.ready.then(function(reg) {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !CFG.vapidPublic) return Promise.resolve(null);
+    return navigator.serviceWorker.ready.then(function(reg) {
         return reg.pushManager.getSubscription().then(function(sub) {
             return sub || reg.pushManager.subscribe({
                 userVisibleOnly: true,
@@ -1751,10 +1754,9 @@ function spCalSetupPush() {
             });
         });
     }).then(function(sub) {
-        if (!sub) return;
         var jwt = STORE.get('spcal_jwt');
-        if (!jwt) return;
-        fetch(CFG.apiBase + '/push/subscribe', {
+        if (!sub || !jwt) return null;
+        return fetch(CFG.apiBase + '/push/subscribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Spcal-Jwt': jwt },
             body: JSON.stringify({
@@ -1762,9 +1764,84 @@ function spCalSetupPush() {
                 p256dh:   spCalBufToB64u(sub.getKey('p256dh')),
                 auth:     spCalBufToB64u(sub.getKey('auth'))
             })
-        }).catch(function(){});
-    }).catch(function(){});
+        }).then(function(r) { return r.ok ? sub : null; });
+    }).catch(function() { return null; });
 }
+
+/* Carte « Notifications » de l'accueil (21/12/2026) : l'iPhone exige un geste de l'utilisateur et
+   l'appli ajoutée à l'écran d'accueil ; on n'en parle qu'aux téléphones qui peuvent les recevoir. */
+function spCalEstIos() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+function spCalEstInstallee() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
+
+function renderNotif() {
+    var box = document.getElementById('spcal-notif-wrap');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!('serviceWorker' in navigator)) return;
+    var plusTard = +(STORE.get('spcal_notif_plus_tard') || 0);
+    var cacheTard = plusTard && Date.now() < plusTard;
+    var carte = function(html) { box.innerHTML = '<div class="spcal-notif">' + html + '</div>'; };
+
+    if (!('PushManager' in window) || !window.Notification) {
+        if (spCalEstIos() && !spCalEstInstallee() && !cacheTard) {
+            carte('<div class="spcal-notif-tit">🔔 Être prévenu des annulations de cours</div>'
+                + '<p>Sur iPhone, ajoutez d\'abord l\'application à l\'écran d\'accueil : bouton <b>Partager</b> ⬆️ puis <b>Sur l\'écran d\'accueil</b>. Ouvrez-la ensuite depuis l\'icône pour activer les notifications.</p>'
+                + '<button type="button" class="spcal-notif-sec" data-notif="tard">Plus tard</button>');
+        }
+        return;
+    }
+    if (!CFG.vapidPublic) return;
+    if (Notification.permission === 'denied') {
+        if (!cacheTard) carte('<div class="spcal-notif-tit">🔕 Notifications bloquées</div><p>Elles ont été refusées pour ce site. Pour les recevoir, autorisez-les dans les réglages du téléphone (notifications du navigateur ou de l\'application).</p><button type="button" class="spcal-notif-sec" data-notif="tard">Masquer</button>');
+        return;
+    }
+    if (Notification.permission === 'granted') {
+        navigator.serviceWorker.ready.then(function(reg) { return reg.pushManager.getSubscription(); }).then(function(sub) {
+            if (sub) box.innerHTML = '<div class="spcal-notif spcal-notif-ok">🔔 Notifications activées sur ce téléphone <button type="button" class="spcal-notif-lien" data-notif="essai">Envoyer un essai</button></div>';
+            else carte(boutonActiver());
+        }).catch(function() {});
+        return;
+    }
+    if (!cacheTard) carte(boutonActiver() + '<button type="button" class="spcal-notif-sec" data-notif="tard">Plus tard</button>');
+}
+function boutonActiver() {
+    return '<div class="spcal-notif-tit">🔔 Être prévenu des annulations de cours</div>'
+        + '<p>Recevez une notification sur ce téléphone quand un cours est annulé (l\'e-mail continue d\'arriver).</p>'
+        + '<button type="button" class="spcal-notif-btn" data-notif="activer">Activer les notifications</button>';
+}
+
+document.addEventListener('click', function(e) {
+    var b = e.target.closest && e.target.closest('[data-notif]');
+    if (!b) return;
+    var act = b.getAttribute('data-notif');
+    if (act === 'tard') { STORE.set('spcal_notif_plus_tard', String(Date.now() + 30 * 864e5)); renderNotif(); return; }
+    if (act === 'activer') {
+        b.disabled = true; b.textContent = 'Activation…';
+        Promise.resolve(Notification.requestPermission()).then(function(p) {
+            if (p !== 'granted') { renderNotif(); return; }
+            return spCalSetupPush().then(function(sub) {
+                if (!sub) { b.disabled = false; b.textContent = 'Réessayer'; alert('L\'activation n\'a pas abouti. Vérifiez la connexion et réessayez.'); return; }
+                renderNotif();
+            });
+        });
+        return;
+    }
+    if (act === 'essai') {
+        b.disabled = true; b.textContent = 'Envoi…';
+        navigator.serviceWorker.ready.then(function(reg) { return reg.pushManager.getSubscription(); }).then(function(sub) {
+            if (!sub) return { success: false };
+            return fetch(CFG.apiBase + '/push/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Spcal-Jwt': STORE.get('spcal_jwt') || '' },
+                body: JSON.stringify({ endpoint: sub.endpoint })
+            }).then(function(r) { return r.json(); });
+        }).then(function(j) {
+            b.disabled = false;
+            b.textContent = j && j.success ? 'Essai envoyé ✓' : 'Échec de l\'essai';
+            if (!(j && j.success)) spCalSetupPush();
+        }).catch(function() { b.disabled = false; b.textContent = 'Échec de l\'essai'; });
+    }
+});
 
 function spCalUrlB64ToUint8(b64) {
     var pad = '='.repeat((4 - b64.length % 4) % 4);

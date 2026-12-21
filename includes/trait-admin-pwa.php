@@ -80,6 +80,12 @@ trait SpCalPro_Admin_Pwa {
             'callback'            => array( $this, 'rest_pwa_push_unsubscribe' ),
             'permission_callback' => '__return_true',
         ) );
+        // Notification d'essai vers CE téléphone seulement (21/12/2026).
+        register_rest_route( 'spcal/v1', '/push/test', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'rest_pwa_push_test' ),
+            'permission_callback' => '__return_true',
+        ) );
     }
 
     private function jwt_secret() : string {
@@ -564,17 +570,28 @@ self.addEventListener('push', function(e) {
     var title = data.title || 'TKD Club';
     var body  = data.body  || 'Nouveau message de votre club';
     var icon  = data.icon  || '/favicon.ico';
+    // 21/12/2026 : une étiquette par message (avant : 'spcal-notif' unique, chaque notification
+    // remplaçait la précédente) ; l'adresse à ouvrir voyage avec le message.
     e.waitUntil(
         self.registration.showNotification(title, {
             body: body, icon: icon, badge: icon,
-            tag: 'spcal-notif', requireInteraction: false,
+            tag: data.tag || ('spcal-' + Date.now()), requireInteraction: false,
+            data: { url: data.url || '' }
         })
     );
 });
 
 self.addEventListener('notificationclick', function(e) {
     e.notification.close();
-    e.waitUntil( clients.openWindow(self.registration.scope + 'app/') );
+    var url = (e.notification.data && e.notification.data.url) || (self.registration.scope + 'app/');
+    e.waitUntil(
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(list) {
+            for (var i = 0; i < list.length; i++) {
+                if (list[i].url.indexOf('/app') !== -1 && 'focus' in list[i]) return list[i].focus();
+            }
+            return clients.openWindow(url);
+        })
+    );
 });
 
 self.addEventListener('install', function(e) {
@@ -763,6 +780,7 @@ window.addEventListener('error', function(e) {
                 <div id="spcal-grade-rappel"></div>
                 <!-- Santa secret — renderSanta() (02/12/2026) -->
                 <div id="spcal-santa-wrap"></div>
+                <div id="spcal-notif-wrap"></div>
                 <div id="spcal-fiche-wrap"></div>
                 <!-- Révision du QCM Dan, adhérents Ado / Adulte à jour — renderQcmDan() (17/11/2026) -->
                 <div id="spcal-qcm-wrap"></div>
@@ -1013,6 +1031,32 @@ window.addEventListener('error', function(e) {
         }
 
         return rest_ensure_response( array( 'success' => true ) );
+    }
+
+    /** POST /wp-json/spcal/v1/push/test { endpoint } — notification d'essai vers ce téléphone (21/12/2026). */
+    public function rest_pwa_push_test( WP_REST_Request $req ) {
+        $eid = $this->pwa_require_auth( $req );
+        if ( is_wp_error( $eid ) ) return $eid;
+        $json     = $req->get_json_params() ?: array();
+        $endpoint = sanitize_text_field( wp_unslash( $json['endpoint'] ?? '' ) );
+        global $wpdb;
+        $sub = $endpoint ? $wpdb->get_row( $wpdb->prepare(
+            "SELECT * FROM {$wpdb->prefix}sp_cal_push_subs WHERE endpoint = %s AND eleve_id = %d LIMIT 1", $endpoint, $eid
+        ) ) : null;
+        if ( ! $sub || ! class_exists( 'SpCalPro_WebPush' ) ) {
+            return new WP_Error( 'spcal_push_absent', 'Ce téléphone n\'est pas encore abonné.', array( 'status' => 404 ) );
+        }
+        $code = SpCalPro_WebPush::envoyer( $sub, array(
+            'title' => '🔔 ' . get_option( 'blogname', 'Club' ),
+            'body'  => 'Les notifications du club fonctionnent sur ce téléphone.',
+            'icon'  => get_option( 'sp_cal_logo_url', '' ) ?: '/favicon.ico',
+            'url'   => home_url( '/app/' ),
+            'tag'   => 'spcal-essai',
+        ), 600 );
+        if ( $code === 404 || $code === 410 ) {
+            $wpdb->delete( $wpdb->prefix . 'sp_cal_push_subs', array( 'id' => intval( $sub->id ) ) );
+        }
+        return rest_ensure_response( array( 'success' => $code >= 200 && $code < 300, 'code' => $code ) );
     }
 
     /** DELETE /wp-json/spcal/v1/push/unsubscribe — supprime un abonnement. */
