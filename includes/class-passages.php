@@ -772,6 +772,7 @@ class SP_Cal_Passages {
 		.sp-pg .st-preparation{background:#f0f0f1;color:#50575e;}
 		.sp-pg .st-ouvert{background:#dbeafe;color:#1d4ed8;}
 		.sp-pg .st-valide{background:#dcfce7;color:#15803d;}
+		.sp-pg .st-ajourne{background:#fee2e2;color:#b91c1c;}
 		.sp-pg table.sp-pg-table{border-collapse:collapse;width:100%;}
 		.sp-pg .sp-pg-table th,.sp-pg .sp-pg-table td{padding:6px 8px;border-bottom:1px solid #f0f0f1;text-align:left;vertical-align:middle;}
 		.sp-pg .sp-pg-table tr.sel{background:#f0f6fc;}
@@ -875,6 +876,7 @@ class SP_Cal_Passages {
 		<p><a href="<?php echo esc_url( self::url() ); ?>">← Tous les passages</a></p>
 
 		<?php $this->bloc_statut( $p, $juges ); ?>
+		<?php $this->bloc_resultats( $p ); ?>
 		<?php $this->bloc_impression( $p, $juges, count( $cands ) ); ?>
 
 		<form method="post" action="<?php echo $post_url; // phpcs:ignore -- esc_url ci-dessus ?>" id="sp-pg-prep">
@@ -941,6 +943,64 @@ class SP_Cal_Passages {
 				. $this->form_statut( $pid, 'ouvert', 'Rouvrir le passage', 'button', 'Rouvrir ce passage ? Les grades déjà écrits sur les fiches ne seront pas annulés.' ) . '</div>'; // phpcs:ignore
 		}
 		echo '</div>';
+	}
+
+	/**
+	 * Tableau des résultats dans la page du passage (notation ouverte ou passage validé) : même
+	 * calcul que l'écran du président (resultats()), en lecture seule. La validation reste sur
+	 * l'écran du président.
+	 */
+	private function bloc_resultats( $p ): void {
+		if ( $p->statut === 'preparation' ) return;
+		$liste = $this->resultats( $p );
+		if ( ! $liste ) return;
+		usort( $liste, static function ( $a, $b ) {
+			return strcasecmp( $a['nom'] . ' ' . $a['prenom'], $b['nom'] . ' ' . $b['prenom'] );
+		} );
+		$valide = $p->statut === 'valide';
+		$nb     = [ 'admis' => 0, 'ajourne' => 0, 'autre' => 0 ];
+		foreach ( $liste as $c ) {
+			$k = $valide ? $c['decision'] : $c['resultat']['proposition'];
+			$nb[ isset( $nb[ $k ] ) ? $k : 'autre' ]++;
+		}
+		echo '<div class="sp-pg-box"><h2>📊 Résultats</h2><p class="description">'
+			. ( $valide
+				? sprintf( '%d admis, %d ajourné(s)%s. Décisions validées par le jury.', $nb['admis'], $nb['ajourne'], $nb['autre'] ? ', ' . $nb['autre'] . ' sans décision' : '' )
+				: sprintf( 'Calcul en cours, d\'après les notes déjà saisies : %d admis, %d ajourné(s), %d incomplet(s). La décision finale se prend sur l\'écran du président.', $nb['admis'], $nb['ajourne'], $nb['autre'] ) )
+			. '</p>';
+		echo '<table class="sp-pg-table"><thead><tr><th>Candidat</th><th class="hide-sm">Catégorie</th><th>Grade visé</th><th>Calcul</th>'
+			. ( $valide ? '<th>Décision</th>' : '' ) . '<th class="hide-sm">Points à retravailler</th></tr></thead><tbody>';
+		foreach ( $liste as $c ) {
+			$r    = $c['resultat'];
+			$poom = $c['mode'] === 'poom';
+			$prop = $r['proposition'];
+			$calc = $prop === 'admis' ? 'Admis' : ( $prop === 'ajourne' ? 'Ajourné' : 'Incomplet' );
+			if ( $poom && isset( $r['moyenne'] ) ) $calc .= ' · ' . self::nb( $r['moyenne'] ) . '/10';
+			$a_revoir = [];
+			$manque   = 0;
+			foreach ( $r['criteres'] as $l ) {
+				if ( $l['statut'] === 'manquant' ) { $manque++; continue; }
+				if ( $poom ) {
+					if ( isset( $l['moyenne'] ) && $l['moyenne'] < floatval( $p->poom_plancher ) ) $a_revoir[] = $l['libelle'] . ' (' . self::nb( $l['moyenne'] ) . ')';
+				} elseif ( isset( $l['niveau'] ) && $l['niveau'] !== self::ACQUIS ) {
+					$a_revoir[] = $l['libelle'] . ( $l['niveau'] === self::NON ? ' (non acquis)' : '' );
+				}
+			}
+			if ( $prop === 'incomplet' && $manque ) $calc .= ' · ' . $manque . ' note(s) manquante(s)';
+			$cls = $prop === 'admis' ? 'st-valide' : ( $prop === 'ajourne' ? 'st-ajourne' : 'st-preparation' );
+			echo '<tr><td><strong>' . esc_html( $c['nom'] ) . '</strong> ' . esc_html( $c['prenom'] ) . '</td>'
+				. '<td class="hide-sm">' . esc_html( (string) $c['categorie'] ) . '</td>'
+				. '<td>' . esc_html( (string) $c['grade_vise'] ) . '</td>'
+				. '<td><span class="sp-pg-badge ' . $cls . '">' . esc_html( $calc ) . '</span></td>';
+			if ( $valide ) {
+				$dec = $c['decision'] === 'admis'
+					? '<span class="sp-pg-badge st-valide">Admis — ' . esc_html( (string) $c['grade_obtenu'] ) . '</span>'
+					: ( $c['decision'] === 'ajourne' ? '<span class="sp-pg-badge st-ajourne">Ajourné</span>' : '<span class="sp-pg-muted">—</span>' );
+				echo '<td>' . $dec . '</td>'; // phpcs:ignore -- échappé ci-dessus
+			}
+			echo '<td class="hide-sm">' . ( $a_revoir ? esc_html( implode( ', ', $a_revoir ) ) : '<span class="sp-pg-muted">—</span>' ) . '</td></tr>';
+		}
+		echo '</tbody></table></div>';
 	}
 
 	private function bloc_liens( array $juges ): void {
