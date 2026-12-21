@@ -534,6 +534,8 @@ trait SpCalPro_Admin_Pwa {
                 $start = add_query_arg( array( 'entraineur' => $jeton_entr, 'source' => 'pwa' ), home_url( '/app/' ) );
             } elseif ( preg_match( '/^[0-9a-f]{64}$/', $jeton ) ) {
                 $start = add_query_arg( array( 'token' => $jeton, 'source' => 'pwa' ), home_url( '/app/' ) );
+                // Mode essai des notifications (21/12/2026) : l'icône de l'écran d'accueil le garde (iPhone : stockage séparé).
+                if ( ! empty( $_GET['n'] ) ) $start = add_query_arg( 'notif', 'essai', $start );
             } else {
                 $start = home_url( '/app/?source=pwa' );
             }
@@ -678,6 +680,7 @@ SWJS;
             'clubNom'     => get_option( 'blogname', 'TKD' ),
             'logoUrl'     => get_option( 'sp_cal_logo_url', '' ),
             'vapidPublic' => $vapid_pub,
+            'pushOuvert'  => class_exists( 'SpCalPro_WebPush' ) && SpCalPro_WebPush::OUVERT, // mode essai (21/12/2026)
             'ajaxurl'     => admin_url( 'admin-ajax.php' ),
             'jsqrUrl'     => SP_CAL_PRO_URL . 'assets/js/jsQR.min.js', // lu par assets/pwa/app.js (07/10/2026)
             // Révision du QCM Dan (TKD Parcours 1.14, 17/11/2026) : page qui porte [claira_qcm_dan], vide si

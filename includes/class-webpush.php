@@ -22,6 +22,12 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class SpCalPro_WebPush {
 
 	const OPTION = 'sp_cal_vapid_keys';
+	/**
+	 * Mode essai (21/12/2026) : tant que false, la carte « Activer les notifications » ne s'affiche
+	 * que sur l'appli ouverte une fois avec ?notif=essai (gardé sur l'appareil et dans l'icône de
+	 * l'écran d'accueil). Passer à true pour la proposer à toutes les familles.
+	 */
+	const OUVERT = false;
 	/** En-tête DER d'une clé publique EC P-256 (SubjectPublicKeyInfo) avant le point brut de 65 octets. */
 	const DER_PUB = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
 

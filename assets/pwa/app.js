@@ -98,6 +98,7 @@ var gEleve = null, gCours = [];
 function init() {
     // Entraîneur : ?pin= dans l'URL → ouvrir directement l'onglet pointage
     var urlParams = new URLSearchParams(location.search);
+    spCalNotifEssai(); // mode essai des notifications : à lire avant tout nettoyage de l adresse (21/12/2026)
     var pinFromUrl = urlParams.get('pin');
     if (pinFromUrl) {
         STORE.set('spcal_pin', pinFromUrl);
@@ -361,8 +362,8 @@ function spCalManifestPour(token, cle) {
     var link = document.querySelector('link[rel="manifest"]');
     if (!link) return;
     // « t » = lien adhérent, « e » = lien entraîneur (voir maybe_serve_pwa_assets) ; un seul à la fois.
-    var base = (link.getAttribute('href') || '').replace(/&(t|e)=[^&]*/g, '');
-    if (base) link.setAttribute('href', base + '&' + (cle || 't') + '=' + encodeURIComponent(token));
+    var base = (link.getAttribute('href') || '').replace(/&(t|e|n)=[^&]*/g, '');
+    if (base) link.setAttribute('href', base + '&' + (cle || 't') + '=' + encodeURIComponent(token) + (spCalNotifEssai() ? '&n=1' : ''));
 }
 
 function renderAccueil() {
@@ -1773,11 +1774,18 @@ function spCalSetupPush() {
 function spCalEstIos() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
 function spCalEstInstallee() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
 
+/* Mode essai (21/12/2026) : tant que le club n'a pas ouvert les notifications à tous, seule l'appli
+   ouverte une fois avec ?notif=essai les propose (pour les essais sur les téléphones du bureau). */
+function spCalNotifEssai() {
+    try { if (/[?&]notif=essai\b/.test(location.search)) STORE.set('spcal_notif_essai', '1'); } catch (e) {}
+    return STORE.get('spcal_notif_essai') === '1';
+}
 function renderNotif() {
     var box = document.getElementById('spcal-notif-wrap');
     if (!box) return;
     box.innerHTML = '';
     if (!('serviceWorker' in navigator)) return;
+    if (!CFG.pushOuvert && !spCalNotifEssai()) return;
     var plusTard = +(STORE.get('spcal_notif_plus_tard') || 0);
     var cacheTard = plusTard && Date.now() < plusTard;
     var carte = function(html) { box.innerHTML = '<div class="spcal-notif">' + html + '</div>'; };
