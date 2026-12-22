@@ -723,6 +723,55 @@
 		return lib + '<select data-act="grade" data-id="' + c.id + '">' + html + '</select></label>';
 	}
 
+	/**
+	 * Remarques des juges dans l'écran du président (22/12/2026, demande de l'utilisateur) :
+	 * modifiables, et le président ajoute la sienne (saut de grade…). Le candidat les lit dans
+	 * l'application, sans le nom du juge ; l'e-mail de résultat ne fait que l'y renvoyer.
+	 * Zone vidée = remarque supprimée. Enregistrement en quittant la zone.
+	 */
+	function vueRemarques(c, modifiable) {
+		var rems = c.resultat.remarques || [], pid = (S.res && S.res.president_id) || 0, html = '<div class="pg-res-rem"><strong>Remarques</strong>';
+		if (!modifiable) {
+			if (!rems.length) return '';
+			return html + rems.map(function (m) { return '<p><b>' + esc(m.juge) + ' :</b> ' + esc(m.texte) + '</p>'; }).join('') + '</div>';
+		}
+		var aPres = false;
+		rems.forEach(function (m) {
+			if (m.juge_id === pid) aPres = true;
+			html += '<label class="pg-rem-zone"><b>' + esc(m.juge) + (m.juge_id === pid ? ' (vous)' : '') + '</b>'
+				+ '<textarea data-act="rem" data-id="' + c.id + '" data-juge="' + m.juge_id + '" rows="2">' + esc(m.texte) + '</textarea></label>';
+		});
+		if (pid && !aPres) {
+			html += '<label class="pg-rem-zone"><b>Ajouter votre remarque</b>'
+				+ '<textarea data-act="rem" data-id="' + c.id + '" data-juge="' + pid + '" rows="2" placeholder="Par exemple : saut de grade accordé pour…"></textarea></label>';
+		}
+		return html + '<p class="pg-aide">Lue par le candidat dans l\'application, sans le nom du juge. Zone vidée = remarque supprimée.</p></div>';
+	}
+
+	/** Enregistre une remarque modifiée dans l'écran du président. */
+	function enregistrerRemarque(t) {
+		var cid = t.getAttribute('data-id'), jid = parseInt(t.getAttribute('data-juge'), 10), txt = t.value.trim(), cd = null;
+		S.res.candidats.forEach(function (x) { if (String(x.id) === cid) cd = x; });
+		if (!cd) return;
+		var rems = cd.resultat.remarques, m = null;
+		rems.forEach(function (x) { if (x.juge_id === jid) m = x; });
+		if ((m ? m.texte : '') === txt) return;
+		t.disabled = true;
+		post('remarque', { candidat: cid, juge: jid, texte: txt }).then(function (r) {
+			t.disabled = false;
+			if (!r.ok) { afficherToast('⚠️ ' + (r.reseau ? 'Pas de connexion : remarque non enregistrée.' : (r.data || 'Erreur'))); return; }
+			if (!txt) cd.resultat.remarques = rems.filter(function (x) { return x.juge_id !== jid; });
+			else if (m) m.texte = txt;
+			else {
+				var nom = 'Président';
+				(S.res.juges || []).forEach(function (j) { if (j.id === jid) nom = j.nom; });
+				rems.push({ juge: nom, juge_id: jid, texte: txt });
+			}
+			afficherToast('✓ Remarque enregistrée');
+			rendre();
+		});
+	}
+
 	var PROP = { admis: ['Admis', 'ok'], ajourne: ['Ajourné', 'non'], incomplet: ['Incomplet', 'rev'] };
 
 	function vueResultats() {
@@ -797,9 +846,7 @@
 					}
 					html += '</div>';
 				});
-				if (r.remarques.length) {
-					html += '<div class="pg-res-rem"><strong>Remarques</strong>' + r.remarques.map(function (m) { return '<p><b>' + esc(m.juge) + ' :</b> ' + esc(m.texte) + '</p>'; }).join('') + '</div>';
-				}
+				html += vueRemarques(c, ouvert || valide);
 				html += '</div>';
 			}
 
@@ -837,17 +884,15 @@
 		var html = '<div class="pg-prev">';
 		if (!S.prev) {
 			return html + '<button data-act="pv-ouvrir" class="pg-btn pg-btn-xl">' + (S.prevCharge ? 'Chargement…' : '✉ Prévenir les candidats par e-mail') + '</button>'
-				+ '<p class="pg-aide">Un e-mail par candidat (parents et élève pour un mineur) : résultat, points à revoir et lien vers l\'application. Rien ne part sans votre confirmation.</p></div>';
+				+ '<p class="pg-aide">Un e-mail par candidat (parents et élève pour un mineur) : il annonce que les résultats sont disponibles, avec un bouton « Voir mon résultat » vers son espace dans l\'application (résultat, points à travailler, remarques des juges). Rien ne part sans votre confirmation.</p></div>';
 		}
 		var l = S.prev.candidats, nDest = 0, nSans = 0, nDeja = 0, nSel = 0;
 		l.forEach(function (c) { if (!c.dests.length) nSans++; if (c.prevenu) nDeja++; if (S.prevSel[c.id]) { nSel++; nDest += c.dests.length; } });
 		html += '<h3>✉ Prévenir les candidats</h3><p class="pg-aide">' + l.length + ' candidat' + (l.length > 1 ? 's' : '')
 			+ (nDeja ? ' · ' + nDeja + ' déjà prévenu' + (nDeja > 1 ? 's' : '') : '')
 			+ (nSans ? ' · <b class="rev">' + nSans + ' sans adresse e-mail</b>' : '') + '</p>';
-		['admis', 'ajourne'].forEach(function (k) {
-			var ex = S.prev.exemples[k];
-			if (ex) html += '<details class="pg-prev-ex"><summary>Aperçu du message ' + (k === 'admis' ? 'admis' : 'ajourné') + '</summary><p><b>' + esc(ex.sujet) + '</b></p><p>' + esc(ex.texte) + '</p></details>';
-		});
+		var ex = S.prev.exemples && S.prev.exemples.tous; // même message pour tous (22/12/2026)
+		if (ex) html += '<details class="pg-prev-ex"><summary>Aperçu du message</summary><p><b>' + esc(ex.sujet) + '</b></p><p>' + esc(ex.texte) + '</p></details>';
 		html += '<p class="pg-prev-tous"><button data-act="pv-tous" data-v="1" class="pg-btn pg-btn-sec">Tout cocher</button> <button data-act="pv-tous" data-v="0" class="pg-btn pg-btn-sec">Tout décocher</button></p><ul class="pg-prev-liste">';
 		l.forEach(function (c) {
 			var on = !!S.prevSel[c.id], dis = !c.dests.length;
@@ -1016,6 +1061,7 @@
 			if (r) r.textContent = resume(c);
 			return;
 		}
+		if (t.getAttribute('data-act') === 'rem') { enregistrerRemarque(t); return; }
 		if (t.getAttribute('data-act') === 'grade') {
 			var idg = t.getAttribute('data-id'), dg = S.decisions[idg], og = {};
 			if (dg && dg.decision === 'admis' && t.value.trim() !== dg.grade) { og[idg] = { decision: 'admis', grade: t.value.trim() }; decider(og); }

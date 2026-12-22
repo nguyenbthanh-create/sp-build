@@ -69,7 +69,7 @@ class SP_Cal_Passages {
 		add_action( 'template_redirect', [ $this, 'maybe_render_app' ], 1 );
 
 		// Appels de la page du juge : jeton personnel (juges sans compte) ou admin connecté.
-		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'decider', 'valider', 'combats', 'prevenir' ] as $a ) {
+		foreach ( [ 'data', 'noter', 'resultats', 'arbitrer', 'decider', 'valider', 'combats', 'prevenir', 'remarque' ] as $a ) {
 			add_action( 'wp_ajax_sp_passage_' . $a,        [ $this, 'ajax_' . $a ] );
 			add_action( 'wp_ajax_nopriv_sp_passage_' . $a, [ $this, 'ajax_' . $a ] );
 		}
@@ -2252,7 +2252,9 @@ class SP_Cal_Passages {
 			'passage'   => self::passage_public( $p ),
 			'candidats' => $this->resultats( $p ),
 			'grades'    => $this->grades_possibles(),
-			'juges'     => array_map( static fn( $j ) => [ 'nom' => $j->nom, 'president' => (int) $j->president === 1 ], $this->get_juges( intval( $p->id ) ) ),
+			// Juge au nom duquel le président ajoute une remarque : lui-même (22/12/2026).
+			'president_id' => $this->id_president( $p, $juge ),
+			'juges'     => array_map( static fn( $j ) => [ 'id' => intval( $j->id ), 'nom' => $j->nom, 'president' => (int) $j->president === 1 ], $this->get_juges( intval( $p->id ) ) ),
 		] );
 	}
 
@@ -2267,6 +2269,45 @@ class SP_Cal_Passages {
 			$out[ $cat ] = array_values( array_filter( array_map( static fn( $g ) => (string) $g['grade'], $chaine ), static fn( $g ) => ! self::est_dan( $g ) ) );
 		}
 		return $out;
+	}
+
+	/** Id du juge président du passage (celui du lien, sinon celui coché président), 0 si aucun. */
+	private function id_president( $p, $juge ): int {
+		if ( $juge && (int) $juge->president === 1 ) return intval( $juge->id );
+		foreach ( $this->get_juges( intval( $p->id ) ) as $j ) if ( (int) $j->president === 1 ) return intval( $j->id );
+		return 0;
+	}
+
+	/**
+	 * Remarque d'un juge modifiée depuis l'écran du président (22/12/2026, demande de
+	 * l'utilisateur : ajouter une explication lors d'un saut de grade). Même effet que le
+	 * formulaire de l'admin (handle_remarques) : texte vide = remarque supprimée. Notation
+	 * ouverte ou passage validé : les remarques sont lues par le candidat dans l'application.
+	 */
+	public function ajax_remarque(): void {
+		[ $p, , $peut_valider ] = $this->contexte();
+		if ( ! $peut_valider ) wp_send_json_error( 'Réservé au président de jury.', 403 );
+		if ( $p->statut === 'preparation' ) wp_send_json_error( 'La notation n\'est pas ouverte.', 409 );
+		global $wpdb;
+		$pid = intval( $p->id );
+		$cid = intval( $_POST['candidat'] ?? 0 );
+		$jid = intval( $_POST['juge'] ?? 0 );
+		$ok  = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::t( 'passage_candidats' ) . ' WHERE id = %d AND passage_id = %d', $cid, $pid ) );
+		if ( ! $ok ) wp_send_json_error( 'Candidat introuvable.', 404 );
+		if ( ! in_array( $jid, array_map( 'intval', array_column( $this->get_juges( $pid ), 'id' ) ), true ) ) wp_send_json_error( 'Juge introuvable.', 404 );
+		$txt = sanitize_textarea_field( wp_unslash( (string) ( $_POST['texte'] ?? '' ) ) );
+		$te  = self::t( 'passage_evaluations' );
+		$cle = [ 'candidat_id' => $cid, 'juge_id' => $jid, 'critere' => '_remarque' ];
+		if ( $txt === '' ) {
+			$wpdb->delete( $te, $cle );
+		} else {
+			$wpdb->query( $wpdb->prepare(
+				"INSERT INTO $te (candidat_id, juge_id, critere, niveau, valeur, remarque, updated_at) VALUES (%d, %d, '_remarque', NULL, NULL, %s, %s)
+				 ON DUPLICATE KEY UPDATE remarque = VALUES(remarque), updated_at = VALUES(updated_at)",
+				$cid, $jid, $txt, current_time( 'mysql' )
+			) );
+		}
+		wp_send_json_success( [ 'texte' => $txt ] );
 	}
 
 	/** Le président tranche une égalité sur un critère keup (valeur vide = annuler). */
@@ -2629,31 +2670,22 @@ class SP_Cal_Passages {
 		$club  = get_option( 'blogname', 'Club' );
 		$date  = mb_strtolower( self::date_fr( $p->date ) );
 		$qui   = $c['prenom'] . ' ' . mb_strtoupper( $c['nom'] );
-		$admis = $c['decision'] === 'admis';
-		$sujet = '[' . $club . '] Passage de grade du ' . $date . ( $admis ? ' : félicitations !' : '' );
+		// E-mail neutre (22/12/2026, choix de l'utilisateur) : il annonce seulement que les résultats
+		// sont disponibles ; résultat, points à revoir et remarques des juges se lisent dans
+		// l'application (habitude de l'espace adhérent, remarques corrigeables après l'envoi).
+		$sujet = '[' . $club . '] Résultats du passage de grade du ' . $date;
 		$b  = '<!DOCTYPE html><html><body style="font-family:sans-serif;background:#f8fafc;margin:0;padding:20px;">';
 		$b .= '<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;margin:0 auto;box-shadow:0 2px 8px rgba(0,0,0,.08);">';
 		$b .= '<tr><td style="background:#111;padding:24px 32px;"><h1 style="margin:0;font-size:20px;color:#fff;">' . esc_html( $club ) . '</h1>';
-		$b .= '<p style="margin:4px 0 0;font-size:13px;color:rgba(255,255,255,.5);">Résultat du passage de grade du ' . esc_html( $date ) . '</p></td></tr>';
+		$b .= '<p style="margin:4px 0 0;font-size:13px;color:rgba(255,255,255,.5);">Résultats du passage de grade du ' . esc_html( $date ) . '</p></td></tr>';
 		$b .= '<tr><td style="padding:32px;color:#374151;font-size:15px;line-height:1.6;">';
 		$b .= '<p style="margin:0 0 16px;">Bonjour,</p>';
-		if ( $admis ) {
-			$b .= '<div style="background:#f0fdf4;border-left:4px solid #22c55e;border-radius:8px;padding:14px 18px;margin-bottom:18px;">'
-				. '<div style="font-size:17px;font-weight:600;color:#111;">🎉 ' . esc_html( $qui ) . ' a obtenu le grade <strong>' . esc_html( $c['grade'] ) . '</strong>.</div>'
-				. '<div style="margin-top:4px;">Bravo pour ce beau travail !</div></div>';
-		} else {
-			$b .= '<div style="background:#fffbeb;border-left:4px solid #f59e0b;border-radius:8px;padding:14px 18px;margin-bottom:18px;">'
-				. '<div style="font-size:17px;font-weight:600;color:#111;">' . esc_html( $qui ) . ' n\'a pas encore obtenu le grade ' . esc_html( $c['grade'] ) . ' cette fois-ci.</div>'
-				. '<div style="margin-top:4px;">Ce n\'est que partie remise : les entraîneurs sont là pour l\'accompagner jusqu\'au prochain passage.</div></div>';
-		}
-		if ( $c['revoir'] ) {
-			$b .= '<p style="margin:0 0 6px;"><strong>' . ( $admis ? 'Points à continuer de travailler' : 'Points à retravailler avant le prochain passage' ) . ' :</strong></p><ul style="margin:0 0 18px;padding-left:20px;">';
-			foreach ( $c['revoir'] as $r ) $b .= '<li>' . esc_html( $r ) . '</li>';
-			$b .= '</ul>';
-		}
+		$b .= '<p style="margin:0 0 16px;">Les résultats du passage de grade du ' . esc_html( $date ) . ' sont disponibles.</p>';
 		if ( $c['lien'] ) {
-			$b .= '<p style="margin:0 0 18px;">Le détail du passage et ' . ( $admis ? 'le programme du prochain grade' : 'le programme à travailler' ) . ' sont dans l\'application du club, carte « Mon prochain grade » :</p>'
-				. '<p style="margin:0 0 18px;"><a href="' . esc_url( $c['lien'] ) . '" style="display:inline-block;background:#0f70b7;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">Voir le détail dans l\'application</a></p>';
+			$b .= '<p style="margin:0 0 18px;">Connectez-vous à votre espace pour consulter le résultat de <strong>' . esc_html( $qui ) . '</strong>, les points à travailler et les remarques des juges :</p>'
+				. '<p style="margin:0 0 18px;"><a href="' . esc_url( $c['lien'] ) . '" style="display:inline-block;background:#0f70b7;color:#fff;text-decoration:none;padding:14px 24px;border-radius:8px;font-weight:600;font-size:16px;">Voir mon résultat</a></p>';
+		} else {
+			$b .= '<p style="margin:0 0 18px;">Connectez-vous à votre espace dans l\'application du club pour consulter le résultat de <strong>' . esc_html( $qui ) . '</strong>, les points à travailler et les remarques des juges (onglet Carte, « Dernier passage de grade »).</p>';
 		}
 		$b .= '<p style="color:#6b7280;font-size:13px;margin-top:20px;">À bientôt sur le tatami ! 🥋</p></td></tr>';
 		$b .= '<tr><td style="background:#f8fafc;padding:16px 32px;text-align:center;border-top:1px solid #e2e8f0;"><p style="margin:0;font-size:12px;color:#94a3b8;">' . esc_html( $club ) . ' · Passages de grade</p></td></tr></table></body></html>';
@@ -2709,10 +2741,7 @@ class SP_Cal_Passages {
 			$liste = $this->liste_prevenir( $p );
 		}
 
-		$exemples = [];
-		foreach ( [ 'admis', 'ajourne' ] as $dec ) {
-			foreach ( $liste as $c ) if ( $c['decision'] === $dec ) { $exemples[ $dec ] = self::apercu_mail( $c, $p ); break; }
-		}
+		$exemples = $liste ? [ 'tous' => self::apercu_mail( $liste[0], $p ) ] : []; // même message pour tous (22/12/2026)
 		wp_send_json_success( [
 			'candidats' => array_map( static function ( $c ) {
 				return [ 'id' => $c['id'], 'prenom' => $c['prenom'], 'nom' => $c['nom'], 'decision' => $c['decision'], 'grade' => $c['grade'],

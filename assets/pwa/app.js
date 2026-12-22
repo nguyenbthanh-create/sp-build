@@ -774,6 +774,14 @@ function renderGradeRappel() {
     var wrap = document.getElementById('spcal-grade-rappel');
     if (!wrap) return;
     var pc = gEleve && gEleve.parcours;
+    // Résultat d'un passage validé depuis moins d'une semaine (22/12/2026) : l'e-mail de résultat
+    // renvoie ici, le bandeau mène à l'onglet Carte (« Dernier passage de grade »).
+    if (pc && pc.retour && pc.retour.nouveau) {
+        wrap.innerHTML = '<button class="spcal-fiche-link spcal-pg-rappel" onclick="spCalNav(\'carte\', document.getElementById(\'spcal-nav-carte\'))">'
+            + '<span class="spcal-fl-ico">🎉</span><span><strong>Résultat du passage de grade</strong><small>' + esc(pc.retour.date_fr)
+            + ' — voir mon résultat et les remarques des juges</small></span><span class="spcal-fl-go">›</span></button>';
+        return;
+    }
     if (!pc || !pc.prevu) { wrap.innerHTML = ''; return; }
     var prog = pc.prochain && pc.prochain.programme && pc.prochain.programme.length; // Baby : pas de programme
     wrap.innerHTML = '<button class="spcal-fiche-link spcal-pg-rappel" onclick="spCalNav(\'carte\', document.getElementById(\'spcal-nav-carte\'))">'
