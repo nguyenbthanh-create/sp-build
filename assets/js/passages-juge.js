@@ -700,6 +700,29 @@
 		});
 	}
 
+	/**
+	 * Liste « Grade obtenu » (22/12/2026, demande de l'utilisateur) : le président force un grade
+	 * (un saut par exemple) en le choisissant dans le Parcours de la catégorie du candidat, sans
+	 * le taper. Grades au-dessus du grade actuel ; le grade enregistré reste proposé même s'il
+	 * n'est pas dans la liste. Sans Parcours pour la catégorie : champ texte, comme avant.
+	 */
+	function cleG(g) { return String(g || '').toLowerCase().replace(/\s+/g, '').replace(/1er/g, '1e').replace(/°/g, 'e'); }
+	function choixGrade(c, d) {
+		var liste = ((S.res && S.res.grades) || {})[c.categorie] || [];
+		var lib = '<label class="pg-grade-obt">Grade obtenu ';
+		if (!liste.length) return lib + '<input type="text" data-act="grade" data-id="' + c.id + '" value="' + esc(d.grade || '') + '"></label>';
+		var iAct = -1;
+		liste.forEach(function (g, i) { if (cleG(g) === cleG(c.grade_actuel)) iAct = i; });
+		var choix = liste.slice(iAct + 1), vu = false, html = '';
+		choix.forEach(function (g) {
+			var on = cleG(g) === cleG(d.grade);
+			if (on) vu = true;
+			html += '<option value="' + esc(g) + '"' + (on ? ' selected' : '') + '>' + esc(g) + (cleG(g) === cleG(c.grade_vise) ? ' (grade visé)' : '') + '</option>';
+		});
+		if (!vu && d.grade) html = '<option value="' + esc(d.grade) + '" selected>' + esc(d.grade) + '</option>' + html;
+		return lib + '<select data-act="grade" data-id="' + c.id + '">' + html + '</select></label>';
+	}
+
 	var PROP = { admis: ['Admis', 'ok'], ajourne: ['Ajourné', 'non'], incomplet: ['Incomplet', 'rev'] };
 
 	function vueResultats() {
@@ -787,7 +810,7 @@
 			} else if (ouvert) {
 				html += '<button data-act="dec" data-id="' + c.id + '" data-v="admis" class="ok' + (d.decision === 'admis' ? ' on' : '') + '">Admis</button>'
 					+ '<button data-act="dec" data-id="' + c.id + '" data-v="ajourne" class="non' + (d.decision === 'ajourne' ? ' on' : '') + '">Ajourné</button>';
-				if (d.decision === 'admis') html += '<input type="text" data-act="grade" data-id="' + c.id + '" value="' + esc(d.grade || '') + '" title="Grade obtenu (modifiable pour un saut)">';
+				if (d.decision === 'admis') html += choixGrade(c, d);
 				if (d.decision) html += '<button data-act="dec" data-id="' + c.id + '" data-v="" class="pg-effacer" title="Retirer la décision">✕</button>'
 					+ '<small class="pg-dec-etat">' + (d.envoi ? 'enregistrement…' : '✓ enregistré') + '</small>';
 			}

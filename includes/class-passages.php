@@ -1355,6 +1355,9 @@ class SP_Cal_Passages {
 		<div class="sp-pg-box">
 			<h2>Candidats <span class="sp-pg-muted" id="sp-pg-nbsel"></span></h2>
 			<p class="description">Pour choisir une catégorie entière, cochez la case de son titre (Enfant, Ado/adulte…), puis décochez ou cochez les élèves un par un. La liste peut n'afficher qu'une catégorie.</p>
+			<?php if ( $p->statut !== 'preparation' ) : ?>
+				<p class="description" style="color:#b45309"><strong>🔒 Notation ouverte : le grade visé des candidats ne se modifie plus ici</strong> (le changer effaçait toutes leurs notes et remarques). Pour forcer un grade, un saut par exemple : écran du président, onglet Résultats, bouton <strong>Admis</strong> puis liste <strong>Grade obtenu</strong>. Attention : décocher un candidat le retire du passage avec ses notes.</p>
+			<?php endif; ?>
 			<p class="description">Grade visé proposé : le grade suivant dans TKD Parcours (modifiable pour un saut). L'âge conseillé du Parcours n'est jamais bloquant : une alerte s'affiche si l'élève est trop jeune. Les Dan ne se passent pas au club.</p>
 			<div class="sp-pg-tools">
 				<select id="sp-pg-catfiltre" aria-label="Catégorie affichée">
@@ -1387,7 +1390,10 @@ class SP_Cal_Passages {
 							<td class="hide-sm"><?php echo $age === null ? '<span class="sp-pg-muted">?</span>' : intval( $age ) . ' ans'; ?></td>
 							<td><?php echo esc_html( $el->grade ?: '—' ); ?><?php if ( ! $connu ) echo ' <span class="sp-pg-alerte" title="Grade absent de TKD Parcours : harmonisez-le depuis la page Adhérents, ou choisissez le grade visé à la main.">⚠</span>'; ?></td>
 							<td>
-								<?php if ( $chaine ) : ?>
+								<?php if ( $cand && $p->statut !== 'preparation' ) : // grade visé verrouillé pendant la notation (22/12/2026) ?>
+									<span title="Verrouillé pendant la notation : le changer effacerait les notes de l'élève. Pour donner un autre grade : écran du président, Admis puis « Grade obtenu »."><?php echo esc_html( $vise ?: '—' ); ?> 🔒</span>
+									<input type="hidden" name="vise[<?php echo $eid; // phpcs:ignore ?>]" value="<?php echo esc_attr( $vise ); ?>">
+								<?php elseif ( $chaine ) : ?>
 									<select name="vise[<?php echo $eid; // phpcs:ignore ?>]">
 										<option value="">— choisir —</option>
 										<?php foreach ( $chaine as $g ) :
@@ -1724,6 +1730,10 @@ class SP_Cal_Passages {
 				'alerte_age' => $this->alerte_age( $el, $cat, $g, $p->date ),
 			];
 			$c = $existants[ $eid ] ?? null;
+			// Notation ouverte (22/12/2026) : le grade visé et la catégorie d'un candidat ne changent
+			// plus ici, car un changement efface toutes ses notes. Pour donner un autre grade, le
+			// président choisit « Admis » puis le grade obtenu dans son écran des résultats.
+			if ( $c && $p->statut !== 'preparation' ) continue;
 			if ( $c ) {
 				$change = $c->grade_vise !== $g || $c->categorie !== $cat;
 				$wpdb->update( $tc, $row, [ 'id' => intval( $c->id ) ] );
@@ -2241,8 +2251,22 @@ class SP_Cal_Passages {
 		wp_send_json_success( [
 			'passage'   => self::passage_public( $p ),
 			'candidats' => $this->resultats( $p ),
+			'grades'    => $this->grades_possibles(),
 			'juges'     => array_map( static fn( $j ) => [ 'nom' => $j->nom, 'president' => (int) $j->president === 1 ], $this->get_juges( intval( $p->id ) ) ),
 		] );
+	}
+
+	/**
+	 * Grades que le président peut donner, par catégorie du Parcours (22/12/2026) : la liste
+	 * « Grade obtenu » de l'écran des résultats, pour forcer un grade sans faute d'écriture.
+	 * Les Dan sont exclus (examen hors club).
+	 */
+	private function grades_possibles(): array {
+		$out = [];
+		foreach ( $this->db->get_parcours_claira() as $cat => $chaine ) {
+			$out[ $cat ] = array_values( array_filter( array_map( static fn( $g ) => (string) $g['grade'], $chaine ), static fn( $g ) => ! self::est_dan( $g ) ) );
+		}
+		return $out;
 	}
 
 	/** Le président tranche une égalité sur un critère keup (valeur vide = annuler). */
@@ -2453,6 +2477,14 @@ class SP_Cal_Passages {
 			if ( $dec === 'admis' && $g === '' ) $g = (string) $c->grade_vise;
 			if ( $dec === 'admis' && ( $g === '' || self::est_dan( $g ) ) ) {
 				wp_send_json_error( 'Grade obtenu manquant ou invalide pour ' . $c->prenom . ' ' . $c->nom . '.', 400 );
+			}
+			// Grade forcé (22/12/2026) : il doit exister dans le Parcours de la catégorie du candidat,
+			// et il est enregistré avec l'écriture du Parcours (c'est elle qui ira sur la fiche).
+			$ch = $dec === 'admis' ? $this->chaine( (string) $c->categorie ) : [];
+			if ( $ch && self::cle_grade( $g ) !== self::cle_grade( (string) $c->grade_vise ) ) {
+				$i = self::position( $ch, $g );
+				if ( $i < 0 ) wp_send_json_error( 'Grade « ' . $g . ' » absent de TKD Parcours (' . $c->categorie . ') pour ' . $c->prenom . ' ' . $c->nom . '.', 400 );
+				$g = (string) $ch[ $i ]['grade'];
 			}
 			$wpdb->update( self::t( 'passage_candidats' ), [ 'decision' => $dec, 'grade_obtenu' => $g ], [ 'id' => intval( $c->id ) ] );
 			$out[ intval( $c->id ) ] = [ 'decision' => $dec, 'grade_obtenu' => $g ];

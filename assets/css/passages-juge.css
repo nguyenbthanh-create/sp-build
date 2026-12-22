@@ -159,6 +159,8 @@ input:disabled, textarea:disabled { opacity: .6; }
 .pg-decision button.ok.on  { background: var(--ok);  border-color: var(--ok);  color: #052e16; }
 .pg-decision button.non.on { background: var(--non); border-color: var(--non); color: #fff; }
 .pg-decision input { flex: 1; min-width: 140px; padding: 9px 12px; }
+.pg-grade-obt { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px; font-weight: 700; font-size: 13px; }
+.pg-grade-obt select, .pg-grade-obt input { flex: 1; min-width: 140px; min-height: 42px; padding: 6px 10px; border-radius: 10px; font-size: 15px; }
 .pg-decision button.pg-effacer { min-height: 42px; padding: 0 12px; }
 .pg-decision .pg-dec-etat { color: var(--ok); font-size: 12px; }
 .pg-valider .pg-btn-sec { display: block; margin: 0 auto 10px; }
