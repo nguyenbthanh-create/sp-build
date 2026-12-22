@@ -61,7 +61,7 @@ class SP_Cal_Passages {
 		SP_Cal_Schema::enregistrer( 'Passages de grade', [ __CLASS__, 'maybe_create_tables' ] );
 		add_action( 'admin_menu', [ $this, 'register_menu' ], 20 );
 
-		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques', 'juge_suppr', 'kibon', 'poomtire' ] as $a ) {
+		foreach ( [ 'creer', 'preparer', 'statut', 'supprimer', 'epreuve', 'epreuve_suppr', 'imprimer', 'remarques', 'juge_suppr', 'juge_ajout', 'kibon', 'poomtire' ] as $a ) {
 			add_action( 'admin_post_sp_passage_' . $a, [ $this, 'handle_' . $a ] );
 		}
 
@@ -756,6 +756,7 @@ class SP_Cal_Passages {
 			'enreg_incomplet' => [ 'warning', 'Préparation enregistrée, mais la notation n\'est pas ouverte : il faut au moins un candidat, un juge et un président de jury.' ],
 			'valide'    => [ 'error', 'Ce passage est validé : rouvrez-le d\'abord pour le modifier.' ],
 			'juge_suppr' => [ 'success', 'Juge retiré du passage. Son lien ne fonctionne plus.' ],
+			'juge_ajout' => [ 'success', 'Juge ajouté au passage : son lien et son QR code sont dans « Liens des juges ». Aucune autre donnée n\'a été modifiée.' ],
 			'kibon_ok'  => [ 'success', 'Bras et Jambes regroupés dans Kibon : %s.' ],
 			'poomtire_ok' => [ 'success', 'Poomsae tiré retiré : %s.' ],
 			'rem_ok'    => [ 'success', 'Remarques enregistrées. Elles apparaissent sur l\'écran du président, les feuilles remplies et l\'appli du candidat.' ],
@@ -949,6 +950,7 @@ class SP_Cal_Passages {
 			echo '<div class="sp-pg-actions"><a class="button button-primary" target="_blank" href="' . esc_url( self::url_validation( $pid ) ) . '">📋 Écran des résultats et de la validation</a>'
 				. $this->form_statut( $pid, 'preparation', 'Repasser en préparation' ) . '</div>'; // phpcs:ignore
 			$this->bloc_liens( $juges );
+			$this->form_juge_ajout( $p, $juges );
 		} else {
 			echo '<h2>Passage validé</h2><p class="description">Validé le ' . esc_html( mysql2date( 'd/m/Y à H:i', $p->valide_at ) ) . ( $p->valide_par ? ' par ' . esc_html( $p->valide_par ) : '' ) . '. Les grades des admis sont écrits sur leur fiche.</p>';
 			echo '<div class="sp-pg-actions"><a class="button" target="_blank" href="' . esc_url( self::url_validation( $pid ) ) . '">📋 Voir les résultats</a>'
@@ -1094,6 +1096,58 @@ class SP_Cal_Passages {
 			. '<input type="hidden" name="action" value="sp_passage_juge_suppr">'
 			. '<input type="hidden" name="juge_id" value="' . intval( $j->id ) . '">'
 			. '<button class="button-link button-link-delete">Retirer ce juge</button></form>';
+	}
+
+	/**
+	 * Ajouter un juge pendant la notation (22/12/2026, demande de l'utilisateur : se mettre juge
+	 * du passage du 19/12 pour écrire des remarques). « Enregistrer la préparation » sert aussi à
+	 * ajouter un juge, mais il réenregistre tout le formulaire : un juge déjà inscrit qui n'y est
+	 * plus listé (entraîneur désactivé, adhérent qui n'est plus Poom / ceinture noire) serait
+	 * retiré avec ses notes. Ici, on ajoute ce seul juge, rien d'autre n'est touché.
+	 */
+	private function form_juge_ajout( $p, array $juges ): void {
+		$deja = [];
+		foreach ( $juges as $j ) $deja[ $j->origine . ':' . intval( $j->ref_id ) ] = true;
+		$choix = [];
+		foreach ( $this->db->get_trainers_entraineurs( true ) as $t ) {
+			$k = 'entraineur:' . intval( $t->id );
+			if ( ! isset( $deja[ $k ] ) ) $choix[ $k ] = 'Entraîneur — ' . (string) ( $t->nom_public ?: $t->nom );
+		}
+		foreach ( $this->get_eleves_tkd() as $el ) {
+			if ( ! preg_match( '/\b(poom|dan|noire)\b/iu', (string) $el->grade ) ) continue;
+			$k = 'adherent:' . intval( $el->id );
+			if ( ! isset( $deja[ $k ] ) ) $choix[ $k ] = 'Adhérent — ' . trim( $el->prenom . ' ' . $el->nom ) . ' (' . $el->grade . ')';
+		}
+		if ( ! $choix ) return;
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="margin-top:14px">'
+			. wp_nonce_field( 'sp_passage_juge_ajout_' . intval( $p->id ), '_wpnonce', true, false )
+			. '<input type="hidden" name="action" value="sp_passage_juge_ajout">'
+			. '<input type="hidden" name="passage_id" value="' . intval( $p->id ) . '">'
+			. '<label><strong>➕ Ajouter un juge</strong> <select name="juge" required><option value="">— choisir —</option>';
+		foreach ( $choix as $k => $lib ) echo '<option value="' . esc_attr( $k ) . '">' . esc_html( $lib ) . '</option>';
+		echo '</select></label> <button class="button">Ajouter ce juge</button>'
+			. '<p class="description">N\'ajoute que ce juge (lien et QR code) ; les candidats, les autres juges et leurs notes ne sont pas touchés.</p></form>';
+	}
+
+	public function handle_juge_ajout(): void {
+		$pid = intval( $_POST['passage_id'] ?? 0 );
+		$this->exiger( 'sp_passage_juge_ajout_' . $pid );
+		$p = $this->get_passage( $pid );
+		if ( ! $p || $p->statut !== 'ouvert' ) self::retour( [ 'passage' => $pid ] );
+		$k = sanitize_text_field( wp_unslash( $_POST['juge'] ?? '' ) );
+		if ( ! preg_match( '/^(entraineur|adherent):(\d+)$/', $k, $m ) ) self::retour( [ 'passage' => $pid ] );
+		$nom = $this->nom_juge( $m[1], intval( $m[2] ) );
+		if ( $nom === '' ) self::retour( [ 'passage' => $pid ] );
+		global $wpdb;
+		$tj   = self::t( 'passage_juges' );
+		$deja = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $tj WHERE passage_id = %d AND origine = %s AND ref_id = %d", $pid, $m[1], intval( $m[2] ) ) );
+		if ( ! $deja ) {
+			$wpdb->insert( $tj, [
+				'passage_id' => $pid, 'origine' => $m[1], 'ref_id' => intval( $m[2] ), 'nom' => $nom,
+				'president' => 0, 'token' => wp_generate_password( 32, false, false ),
+			] );
+		}
+		self::retour( [ 'passage' => $pid, 'msg' => 'juge_ajout' ] );
 	}
 
 	public function handle_juge_suppr(): void {
