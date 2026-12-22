@@ -2300,7 +2300,7 @@ class SP_Cal_Passages {
 	}
 
 	public function ajax_resultats(): void {
-		[ $p, , $peut_valider ] = $this->contexte();
+		[ $p, $juge, $peut_valider ] = $this->contexte();
 		if ( ! $peut_valider ) wp_send_json_error( 'Réservé au président de jury.', 403 );
 		wp_send_json_success( [
 			'passage'   => self::passage_public( $p ),
