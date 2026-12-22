@@ -159,6 +159,10 @@ input:disabled, textarea:disabled { opacity: .6; }
 .pg-decision button.ok.on  { background: var(--ok);  border-color: var(--ok);  color: #052e16; }
 .pg-decision button.non.on { background: var(--non); border-color: var(--non); color: #fff; }
 .pg-decision input { flex: 1; min-width: 140px; padding: 9px 12px; }
+.pg-decision .pg-rem-btn { min-height: 42px; padding: 0 14px; border-radius: 10px; background: var(--carte2); border: 2px solid var(--bord); font-weight: 700; }
+.pg-decision .pg-rem-btn.on { border-color: var(--ok); }
+.pg-dec-rem { flex-basis: 100%; }
+.pg-dec-rem .pg-res-rem { margin: 0; }
 .pg-rem-zone { display: block; margin: 8px 0; }
 .pg-rem-zone b { display: block; font-size: 13px; margin-bottom: 4px; }
 .pg-rem-zone textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 10px; font: inherit; font-size: 14px; }

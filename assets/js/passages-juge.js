@@ -35,7 +35,7 @@
 		couleurs: {}, // couleurs de ceinture choisies (plusieurs à la fois), gardées sur l'appareil (21/12/2026)
 		chronoCfg: false,
 		table: 0, tirage: null, tirCharge: false, tirOcc: false, depuisCombats: false, // tirage des combats (19/12/2026)
-		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {},
+		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {}, remOuvertes: {},
 		file: [], envoi: false, horsLigne: false, toast: '',
 		prev: null, prevSel: {}, prevCharge: false, prevEnvoi: false // « Prévenir les candidats » (21/12/2026)
 	};
@@ -846,7 +846,7 @@
 					}
 					html += '</div>';
 				});
-				html += vueRemarques(c, ouvert || valide);
+				html += vueRemarques(c, false); // lecture seule ici : on les modifie sous la décision (22/12/2026)
 				html += '</div>';
 			}
 
@@ -860,6 +860,14 @@
 				if (d.decision === 'admis') html += choixGrade(c, d);
 				if (d.decision) html += '<button data-act="dec" data-id="' + c.id + '" data-v="" class="pg-effacer" title="Retirer la décision">✕</button>'
 					+ '<small class="pg-dec-etat">' + (d.envoi ? 'enregistrement…' : '✓ enregistré') + '</small>';
+			}
+			// Remarques sous la décision (22/12/2026, demande de l'utilisateur) : valider, choisir le
+			// grade, puis écrire les remarques, dans cet ordre, sans déplier le nom. Elles s'ouvrent
+			// d'elles-mêmes quand le président touche Admis / Ajourné ; bouton pour les rouvrir.
+			if (valide || (ouvert && d.decision)) {
+				var nRem = (r.remarques || []).length, remOuv = !!S.remOuvertes[c.id];
+				html += '<button data-act="rem-voir" data-id="' + c.id + '" class="pg-rem-btn' + (remOuv ? ' on' : '') + '">💬 Remarques' + (nRem ? ' (' + nRem + ')' : '') + (remOuv ? ' ▴' : ' ▾') + '</button>';
+				if (remOuv) html += '<div class="pg-dec-rem">' + vueRemarques(c, true) + '</div>';
 			}
 			html += '</div></div>';
 		});
@@ -1006,11 +1014,13 @@
 		}
 
 		if (act === 'actualiser') { chargerResultats(); return; }
+		if (act === 'rem-voir') { var kr = b.getAttribute('data-id'); S.remOuvertes[kr] = !S.remOuvertes[kr]; rendre(); return; }
 		if (act === 'deplier') { var k = b.getAttribute('data-id'); S.ouverts[k] = !S.ouverts[k]; rendre(); return; }
 		if (act === 'dec') {
 			var idd = b.getAttribute('data-id'), d0 = S.decisions[idd] || {}, cd = null, o = {};
 			S.res.candidats.forEach(function (x) { if (String(x.id) === idd) cd = x; });
 			if (d0.decision === v) return;
+			if (v) S.remOuvertes[idd] = true; // décision prise : les remarques s'ouvrent dessous
 			o[idd] = { decision: v, grade: d0.grade || (cd ? cd.grade_vise : '') };
 			decider(o); return;
 		}
