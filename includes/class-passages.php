@@ -2306,8 +2306,8 @@ class SP_Cal_Passages {
 			'passage'   => self::passage_public( $p ),
 			'candidats' => $this->resultats( $p ),
 			'grades'    => $this->grades_possibles(),
-			// Juge au nom duquel le président ajoute une remarque : lui-même (22/12/2026).
-			'president_id' => $this->id_president( $p, $juge ),
+			// Juge proposé pour une nouvelle remarque : celui qui ouvre l'écran (22/12/2026).
+			'president_id' => $this->id_auteur( $p, $juge ),
 			'juges'     => array_map( static fn( $j ) => [ 'id' => intval( $j->id ), 'nom' => $j->nom, 'president' => (int) $j->president === 1 ], $this->get_juges( intval( $p->id ) ) ),
 		] );
 	}
@@ -2325,10 +2325,25 @@ class SP_Cal_Passages {
 		return $out;
 	}
 
-	/** Id du juge président du passage (celui du lien, sinon celui coché président), 0 si aucun. */
-	private function id_president( $p, $juge ): int {
-		if ( $juge && (int) $juge->president === 1 ) return intval( $juge->id );
-		foreach ( $this->get_juges( intval( $p->id ) ) as $j ) if ( (int) $j->president === 1 ) return intval( $j->id );
+	/**
+	 * Juge proposé comme auteur d'une nouvelle remarque dans l'écran des résultats (22/12/2026) :
+	 * avec un lien de juge, ce juge ; ouvert depuis l'admin, le juge du passage dont l'adresse
+	 * e-mail (fiche entraîneur ou adhérent) est celle du compte connecté ; sinon le président.
+	 * L'écran laisse choisir un autre juge du passage.
+	 */
+	private function id_auteur( $p, $juge ): int {
+		if ( $juge ) return intval( $juge->id );
+		global $wpdb;
+		$juges = $this->get_juges( intval( $p->id ) );
+		$mail  = strtolower( trim( (string) wp_get_current_user()->user_email ) );
+		if ( $mail !== '' ) {
+			foreach ( $juges as $j ) {
+				$table = $j->origine === 'entraineur' ? $this->db->table_trainers() : $this->db->table_eleves();
+				$m = $wpdb->get_var( $wpdb->prepare( "SELECT email FROM $table WHERE id = %d", intval( $j->ref_id ) ) );
+				if ( strtolower( trim( (string) $m ) ) === $mail ) return intval( $j->id );
+			}
+		}
+		foreach ( $juges as $j ) if ( (int) $j->president === 1 ) return intval( $j->id );
 		return 0;
 	}
 

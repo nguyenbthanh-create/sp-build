@@ -35,7 +35,7 @@
 		couleurs: {}, // couleurs de ceinture choisies (plusieurs à la fois), gardées sur l'appareil (21/12/2026)
 		chronoCfg: false,
 		table: 0, tirage: null, tirCharge: false, tirOcc: false, depuisCombats: false, // tirage des combats (19/12/2026)
-		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {}, remOuvertes: {},
+		res: null, resErreur: '', resChargement: false, ouverts: {}, decisions: {}, remOuvertes: {}, remAuteur: {},
 		file: [], envoi: false, horsLigne: false, toast: '',
 		prev: null, prevSel: {}, prevCharge: false, prevEnvoi: false // « Prévenir les candidats » (21/12/2026)
 	};
@@ -735,15 +735,22 @@
 			if (!rems.length) return '';
 			return html + rems.map(function (m) { return '<p><b>' + esc(m.juge) + ' :</b> ' + esc(m.texte) + '</p>'; }).join('') + '</div>';
 		}
-		var aPres = false;
+		var ontEcrit = {};
 		rems.forEach(function (m) {
-			if (m.juge_id === pid) aPres = true;
+			ontEcrit[m.juge_id] = true;
 			html += '<label class="pg-rem-zone"><b>' + esc(m.juge) + (m.juge_id === pid ? ' (vous)' : '') + '</b>'
 				+ '<textarea data-act="rem" data-id="' + c.id + '" data-juge="' + m.juge_id + '" rows="2">' + esc(m.texte) + '</textarea></label>';
 		});
-		if (pid && !aPres) {
-			html += '<label class="pg-rem-zone"><b>Ajouter votre remarque</b>'
-				+ '<textarea data-act="rem" data-id="' + c.id + '" data-juge="' + pid + '" rows="2" placeholder="Par exemple : saut de grade accordé pour…"></textarea></label>';
+		// Nouvelle remarque au nom d'un juge qui n'a pas encore écrit pour ce candidat (22/12/2026) :
+		// par défaut celui qui a ouvert l'écran, sinon le premier de la liste.
+		var libres = ((S.res && S.res.juges) || []).filter(function (j) { return !ontEcrit[j.id]; });
+		if (libres.length) {
+			var auteur = S.remAuteur[c.id];
+			if (!libres.some(function (j) { return j.id === auteur; })) auteur = libres.some(function (j) { return j.id === pid; }) ? pid : libres[0].id;
+			S.remAuteur[c.id] = auteur;
+			html += '<div class="pg-rem-zone"><b>Ajouter une remarque au nom de <select data-act="rem-auteur" data-id="' + c.id + '">'
+				+ libres.map(function (j) { return '<option value="' + j.id + '"' + (j.id === auteur ? ' selected' : '') + '>' + esc(j.nom) + (j.id === pid ? ' (vous)' : '') + '</option>'; }).join('')
+				+ '</select></b><textarea data-act="rem" data-id="' + c.id + '" data-juge="' + auteur + '" rows="2" placeholder="Par exemple : saut de grade accordé pour…"></textarea></div>';
 		}
 		return html + '<p class="pg-aide">Lue par le candidat dans l\'application, sans le nom du juge. Zone vidée = remarque supprimée.</p></div>';
 	}
@@ -1072,6 +1079,12 @@
 			return;
 		}
 		if (t.getAttribute('data-act') === 'rem') { enregistrerRemarque(t); return; }
+		if (t.getAttribute('data-act') === 'rem-auteur') {
+			var ida = t.getAttribute('data-id'), ta = t.closest('.pg-rem-zone').querySelector('textarea');
+			S.remAuteur[ida] = parseInt(t.value, 10);
+			if (ta) ta.setAttribute('data-juge', t.value);
+			return;
+		}
 		if (t.getAttribute('data-act') === 'grade') {
 			var idg = t.getAttribute('data-id'), dg = S.decisions[idg], og = {};
 			if (dg && dg.decision === 'admis' && t.value.trim() !== dg.grade) { og[idg] = { decision: 'admis', grade: t.value.trim() }; decider(og); }
