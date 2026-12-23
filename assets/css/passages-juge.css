@@ -161,6 +161,7 @@ input:disabled, textarea:disabled { opacity: .6; }
 .pg-decision input { flex: 1; min-width: 140px; padding: 9px 12px; }
 .pg-decision .pg-rem-btn { min-height: 42px; padding: 0 14px; border-radius: 10px; background: var(--carte2); border: 2px solid var(--bord); font-weight: 700; }
 .pg-decision .pg-rem-btn.on { border-color: var(--ok); }
+.pg-rem-auto { font-style: italic; }
 .pg-dec-rem { flex-basis: 100%; }
 .pg-dec-rem .pg-res-rem { margin: 0; }
 .pg-rem-zone { display: block; margin: 8px 0; }

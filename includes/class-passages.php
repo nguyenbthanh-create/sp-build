@@ -585,6 +585,20 @@ class SP_Cal_Passages {
 	const JOURS_NOUVEAU = 7;
 
 	/**
+	 * Messages génériques lus dans l'appli quand aucun juge n'a laissé de remarque (23/12/2026,
+	 * demande de l'utilisateur). Signés « L'équipe des entraîneurs ». Modifiables ici seulement :
+	 * l'écran des résultats les reçoit pour l'aperçu.
+	 */
+	const MESSAGES_AUTO = [
+		'admis'   => 'Nous te félicitons pour l\'obtention de ton grade : {grade}. Continue comme ça !',
+		'ajourne' => 'Ce n\'est que partie remise : continue à t\'entraîner, tes entraîneurs sont là pour t\'aider à préparer le prochain passage.',
+	];
+
+	private static function message_auto( string $decision, string $grade ): string {
+		return str_replace( '{grade}', $grade, self::MESSAGES_AUTO[ $decision ] ?? '' );
+	}
+
+	/**
 	 * Données de la carte « Mon prochain grade » (route /eleve/me de l'application) :
 	 *   prochain : grade suivant dans le Parcours, son programme et sa vidéo (dan = true si le
 	 *              suivant est un Dan : examen hors club, pas de programme affiché ; ni programme
@@ -678,6 +692,8 @@ class SP_Cal_Passages {
 				'criteres'     => $crits,
 				'a_revoir'     => $revoir,
 				'remarques'    => array_values( array_map( static fn( $r ) => $r['texte'], $res['remarques'] ) ),
+				// Aucune remarque de juge : message générique, calculé à l'affichage, jamais enregistré.
+				'message_auto' => $res['remarques'] ? '' : self::message_auto( (string) $cand->decision, (string) ( $cand->grade_obtenu ?: $cand->grade_vise ) ),
 				'video_url'    => $g_vise && $cand->categorie !== 'Baby' ? esc_url_raw( $g_vise['video_url'] ) : '',
 				// Badge « Nouveau résultat » dans l'appli pendant JOURS_NOUVEAU après la validation (21/12/2026).
 				'nouveau'      => $p->valide_at && strtotime( $p->valide_at ) >= current_time( 'timestamp' ) - self::JOURS_NOUVEAU * DAY_IN_SECONDS,
@@ -2306,6 +2322,8 @@ class SP_Cal_Passages {
 			'passage'   => self::passage_public( $p ),
 			'candidats' => $this->resultats( $p ),
 			'grades'    => $this->grades_possibles(),
+			// Message lu par le candidat quand aucun juge n'a écrit ({grade} = grade obtenu).
+			'messages'  => self::MESSAGES_AUTO,
 			// Juge proposé pour une nouvelle remarque : celui qui ouvre l'écran (22/12/2026).
 			'president_id' => $this->id_auteur( $p, $juge ),
 			'juges'     => array_map( static fn( $j ) => [ 'id' => intval( $j->id ), 'nom' => $j->nom, 'president' => (int) $j->president === 1 ], $this->get_juges( intval( $p->id ) ) ),

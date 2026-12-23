@@ -749,6 +749,9 @@
 			html += '<label class="pg-rem-zone"><b>Ajouter une remarque — ' + esc(moi) + ' (vous)</b>'
 				+ '<textarea data-act="rem" data-id="' + c.id + '" data-juge="' + pid + '" rows="2" placeholder="Par exemple : saut de grade accordé pour…"></textarea></label>';
 		}
+		// Aucune remarque : ce que l'élève lira à la place (23/12/2026), selon la décision en cours.
+		var dm = S.decisions[c.id] || {}, auto = !rems.length && ((S.res && S.res.messages) || {})[dm.decision];
+		if (auto) html += '<p class="pg-aide pg-rem-auto">Sans remarque, l\'élève lira : « ' + esc(auto.split('{grade}').join(dm.grade || c.grade_vise)) + ' » — L\'équipe des entraîneurs</p>';
 		return html + '<p class="pg-aide">Lue par le candidat dans l\'application, sans le nom du juge. Zone vidée = remarque supprimée.</p></div>';
 	}
 

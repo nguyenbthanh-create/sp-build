@@ -740,6 +740,8 @@ function renderGradeProgression() {
                + spCalLienVideo(r.video_url, 'Revoir la vidéo du programme');
         }
         r.remarques.forEach(function(t) { h += '<div class="spcal-pg-rem">« ' + esc(t) + ' »</div>'; });
+        // Aucun juge n'a écrit : message générique du club (23/12/2026).
+        if (r.message_auto) h += '<div class="spcal-pg-rem">' + esc(r.message_auto) + '<br>— L\'équipe des entraîneurs</div>';
         h += '</div>';
     }
 
@@ -779,7 +781,7 @@ function renderGradeRappel() {
     if (pc && pc.retour && pc.retour.nouveau) {
         wrap.innerHTML = '<button class="spcal-fiche-link spcal-pg-rappel" onclick="spCalNav(\'carte\', document.getElementById(\'spcal-nav-carte\'))">'
             + '<span class="spcal-fl-ico">🎉</span><span><strong>Résultat du passage de grade</strong><small>' + esc(pc.retour.date_fr)
-            + ' — voir mon résultat et les remarques des juges</small></span><span class="spcal-fl-go">›</span></button>';
+            + ' — voir mon résultat et les remarques</small></span><span class="spcal-fl-go">›</span></button>';
         return;
     }
     if (!pc || !pc.prevu) { wrap.innerHTML = ''; return; }
