@@ -669,6 +669,32 @@
 	}
 
 	/**
+	 * Actualisation automatique de l'écran des résultats (24/12/2026, demande de l'utilisateur) :
+	 * toutes les 20 s, notation ouverte, onglet visible, les notes des juges, décisions et
+	 * remarques sont relues sans « Chargement… ». Pas d'actualisation pendant une saisie (remarque,
+	 * grade), un enregistrement en cours, la clôture ou l'envoi des e-mails.
+	 */
+	function resOccupe() {
+		var a = document.activeElement;
+		if (a && root.contains(a) && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && a.id !== 'pg-res-recherche'))) return true;
+		if (S.resChargement || S.cloture || S.prevEnvoi || S.prevCharge) return true;
+		return Object.keys(S.decisions).some(function (id) { return S.decisions[id].envoi; });
+	}
+	function actualiserResultats() {
+		if (S.vue !== 'resultats' || !S.res || !S.data || S.data.passage.statut !== 'ouvert' || document.hidden || resOccupe()) return;
+		post('resultats').then(function (r) {
+			if (!r.ok || S.vue !== 'resultats' || resOccupe()) return;
+			var y = window.scrollY, a = document.activeElement, rech = a && a.id === 'pg-res-recherche', pos = rech ? a.selectionStart : 0;
+			S.res = r.data; S.data.passage = r.data.passage; majDecisions();
+			S.resMaj = new Date().toLocaleTimeString('fr-FR');
+			rendre();
+			window.scrollTo(0, y);
+			if (rech) { var el = document.getElementById('pg-res-recherche'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (x) {} } }
+		});
+	}
+	setInterval(actualiserResultats, 20000);
+
+	/**
 	 * Décisions = celles enregistrées sur le site (21/12/2026, demande de l'utilisateur) : chaque
 	 * « Admis » / « Ajourné » est envoyé tout de suite, candidat par candidat ; la proposition du
 	 * calcul n'est plus qu'une indication. Les fiches ne sont écrites qu'à la clôture du passage.
@@ -795,6 +821,7 @@
 		var html = '<div class="pg-res-tete"><div>Proposés : <b class="ok">' + nA + ' admis</b> · <b class="non">' + nJ + ' ajourné' + (nJ > 1 ? 's' : '') + '</b>'
 			+ (nI ? ' · <b class="rev">' + nI + ' incomplet' + (nI > 1 ? 's' : '') + '</b>' : '') + '</div>'
 			+ '<button data-act="actualiser" class="pg-btn pg-btn-sec">' + (S.resChargement ? '…' : '↻ Actualiser') + '</button></div>'
+			+ (ouvert ? '<p class="pg-aide pg-res-maj">Actualisation automatique toutes les 20 s' + (S.resMaj ? ' · actualisé à ' + S.resMaj : '') + '.</p>' : '')
 			+ '<p class="pg-aide">Juges : ' + S.res.juges.map(function (j) { return esc(j.nom) + (j.president ? ' (président)' : ''); }).join(', ')
 			+ '. Keup : avis majoritaire par critère, égalité tranchée par le président ; admis sans « Non acquis » et avec au plus un « À revoir ». Poom : moyenne ≥ ' + nb(p.poom_seuil) + '/10 et aucune épreuve sous ' + nb(p.poom_plancher) + '/10.</p>';
 
@@ -1053,8 +1080,9 @@
 			var nA = 0, nJ = 0;
 			S.res.candidats.forEach(function (x) { if ((S.decisions[x.id] || {}).decision === 'admis') nA++; else nJ++; });
 			if (!window.confirm('Clore le passage ?\n\n' + nA + ' admis, ' + nJ + ' ajourné(s).\nLes grades des admis seront écrits sur leur fiche et le passage sera verrouillé.')) return;
-			b.disabled = true; b.textContent = 'Clôture…';
+			b.disabled = true; b.textContent = 'Clôture…'; S.cloture = true;
 			post('valider', {}).then(function (r) {
+				S.cloture = false;
 				if (r.ok) { S.res.candidats = r.data.candidats; S.data.passage = r.data.passage; majDecisions(); ecrire('d', S.data); afficherToast('✅ Passage clos : grades écrits sur les fiches.'); }
 				else afficherToast('⚠️ ' + (r.data || 'Erreur'));
 				rendre();
