@@ -796,6 +796,7 @@ class SP_Cal_Passages {
 		.sp-pg .st-valide{background:#dcfce7;color:#15803d;}
 		.sp-pg .st-ajourne{background:#fee2e2;color:#b91c1c;}
 		.sp-pg tr.sp-pg-rem-ligne td{padding-top:0;border-bottom:1px solid #dcdcde;}
+		.sp-pg .sp-pg-res-outils{margin:0 0 10px;}
 		.sp-pg .sp-pg-rem summary{cursor:pointer;color:#2271b1;font-size:12px;}
 		.sp-pg .sp-pg-rem form{margin:8px 0;max-width:700px;}
 		.sp-pg .sp-pg-rem label{display:block;margin:0 0 8px;}
@@ -994,11 +995,14 @@ class SP_Cal_Passages {
 			$k = $valide ? $c['decision'] : $c['resultat']['proposition'];
 			$nb[ isset( $nb[ $k ] ) ? $k : 'autre' ]++;
 		}
-		echo '<div class="sp-pg-box"><h2>📊 Résultats</h2><p class="description">'
+		echo '<div class="sp-pg-box" id="sp-pg-resultats"><h2>📊 Résultats</h2><p class="description">'
 			. ( $valide
 				? sprintf( '%d admis, %d ajourné(s)%s. Décisions validées par le jury.', $nb['admis'], $nb['ajourne'], $nb['autre'] ? ', ' . $nb['autre'] . ' sans décision' : '' )
 				: sprintf( 'Calcul en cours, d\'après les notes déjà saisies : %d admis, %d ajourné(s), %d incomplet(s). Décisions enregistrées par le président : %d sur %d (écrites sur les fiches à la clôture).', $nb['admis'], $nb['ajourne'], $nb['autre'], count( array_filter( $liste, static fn( $c ) => $c['decision'] !== '' ) ), count( $liste ) ) )
 			. '</p>';
+		// Tri et actualisation (24/12/2026) : faits dans la page (script après le bloc), sans recharger.
+		echo '<p class="sp-pg-res-outils"><label>Trier par <select class="sp-pg-tri"><option value="nom">Nom</option><option value="cat">Catégorie</option><option value="dec">Décision</option></select></label>'
+			. ( $valide ? '' : ' <span class="sp-pg-maj sp-pg-muted">Actualisation automatique toutes les 20 s.</span>' ) . '</p>';
 		echo '<table class="sp-pg-table"><thead><tr><th>Candidat</th><th class="hide-sm">Catégorie</th><th>Grade visé</th><th>Calcul</th>'
 			. '<th>Décision' . ( $valide ? '' : ' (enregistrée, écrite à la clôture)' ) . '</th><th class="hide-sm">Points à retravailler</th></tr></thead><tbody>';
 		foreach ( $liste as $c ) {
@@ -1020,7 +1024,10 @@ class SP_Cal_Passages {
 			}
 			$sans_note = $prop === 'incomplet' && $manque ? 'Sans note : ' . implode( ', ', $manque ) : '';
 			$cls = $prop === 'admis' ? 'st-valide' : ( $prop === 'ajourne' ? 'st-ajourne' : 'st-preparation' );
-			echo '<tr><td><strong>' . esc_html( $c['nom'] ) . '</strong> ' . esc_html( $c['prenom'] ) . '</td>'
+			$ordre_dec = [ 'admis' => 0, 'ajourne' => 1 ];
+			echo '<tr class="sp-pg-res-ligne" data-cid="' . intval( $c['id'] ) . '" data-nom="' . esc_attr( strtolower( remove_accents( $c['nom'] . ' ' . $c['prenom'] ) ) ) . '"'
+				. ' data-cat="' . intval( [ 'Baby' => 0, 'Enfant' => 1, 'Ado/adulte' => 2 ][ $c['categorie'] ] ?? 9 ) . '" data-dec="' . intval( $ordre_dec[ $c['decision'] ] ?? 2 ) . '">'
+				. '<td><strong>' . esc_html( $c['nom'] ) . '</strong> ' . esc_html( $c['prenom'] ) . '</td>'
 				. '<td class="hide-sm">' . esc_html( (string) $c['categorie'] ) . '</td>'
 				. '<td>' . esc_html( (string) $c['grade_vise'] ) . '</td>'
 				. '<td><span class="sp-pg-badge ' . $cls . '">' . esc_html( $calc ) . '</span>'
@@ -1035,6 +1042,62 @@ class SP_Cal_Passages {
 			echo '<tr class="sp-pg-rem-ligne" id="pg-c' . intval( $c['id'] ) . '"><td colspan="6">' . $this->form_remarques( $p, $c, $juges ) . '</td></tr>'; // phpcs:ignore -- échappé dans form_remarques()
 		}
 		echo '</tbody></table></div>';
+		$this->script_resultats( ! $valide );
+	}
+
+	/**
+	 * Tri du tableau des résultats (nom, catégorie puis nom, décision puis nom ; choix gardé dans
+	 * le navigateur) et, notation ouverte, actualisation toutes les 20 s depuis la page elle-même
+	 * (24/12/2026) : décisions et remarques faites sur l'écran du président apparaissent sans
+	 * recharger. Pas d'actualisation pendant qu'une remarque est en cours de saisie ici.
+	 */
+	private function script_resultats( bool $auto ): void {
+		?>
+		<script>
+		(function () {
+			var CLE = 'spPgTriResultats', AUTO = <?php echo $auto ? 'true' : 'false'; ?>;
+			function boite() { return document.getElementById('sp-pg-resultats'); }
+			function trier() {
+				var b = boite(); if (!b) return;
+				var sel = b.querySelector('.sp-pg-tri'), mode = localStorage.getItem(CLE) || 'nom';
+				if (sel) sel.value = mode;
+				var tb = b.querySelector('tbody'), lignes = [].slice.call(tb.querySelectorAll('tr.sp-pg-res-ligne'));
+				lignes.sort(function (x, y) {
+					var d = 0;
+					if (mode === 'cat') d = x.dataset.cat - y.dataset.cat;
+					if (mode === 'dec') d = x.dataset.dec - y.dataset.dec;
+					return d || x.dataset.nom.localeCompare(y.dataset.nom);
+				});
+				lignes.forEach(function (tr) { var rem = tr.nextElementSibling; tb.appendChild(tr); if (rem && rem.classList.contains('sp-pg-rem-ligne')) tb.appendChild(rem); });
+			}
+			document.addEventListener('change', function (e) {
+				if (e.target.classList && e.target.classList.contains('sp-pg-tri')) { localStorage.setItem(CLE, e.target.value); trier(); }
+			});
+			function enCours(b) {
+				if (b.contains(document.activeElement) && /TEXTAREA|SELECT|INPUT/.test(document.activeElement.tagName) && !document.activeElement.classList.contains('sp-pg-tri')) return true;
+				return [].some.call(b.querySelectorAll('textarea, .sp-pg-rem select'), function (el) {
+					return el.tagName === 'TEXTAREA' ? el.value !== el.defaultValue : el.selectedIndex > 0;
+				});
+			}
+			function actualiser() {
+				var b = boite(); if (!b || document.hidden || enCours(b)) return;
+				fetch(location.href, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : null; }).then(function (h) {
+					var b2 = boite(); if (!h || !b2 || enCours(b2)) return;
+					var neuf = new DOMParser().parseFromString(h, 'text/html').getElementById('sp-pg-resultats');
+					if (!neuf) return;
+					var ouverts = [].map.call(b2.querySelectorAll('tr.sp-pg-rem-ligne details[open]'), function (d) { return d.closest('tr').id; });
+					b2.replaceWith(neuf);
+					ouverts.forEach(function (id) { var d = document.querySelector('#' + id + ' details'); if (d) d.open = true; });
+					trier();
+					var m = neuf.querySelector('.sp-pg-maj');
+					if (m) m.textContent = 'Actualisé à ' + new Date().toLocaleTimeString('fr-FR') + ' (automatique toutes les 20 s).';
+				}).catch(function () {});
+			}
+			trier();
+			if (AUTO) setInterval(actualiser, 20000);
+		})();
+		</script>
+		<?php
 	}
 
 	/**
