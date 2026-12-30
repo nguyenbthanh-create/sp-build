@@ -58,6 +58,7 @@ class SP_Cal_Schema {
 		'includes/class-passages.php',
 		'includes/class-mail-queue.php',
 		'includes/class-santa.php',
+		'includes/class-commandes.php',
 		'includes/class-eligibilite-dan.php', // events.prepa_dan + reprise des licences (27/11/2026)
 	];
 

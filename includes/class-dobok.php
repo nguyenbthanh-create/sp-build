@@ -1260,7 +1260,6 @@ class SP_Cal_Dobok {
 	 * Retourne le code du message à afficher.
 	 */
 	private function maj_mesures( object $el ): string {
-		global $wpdb;
 		$num = function ( string $k, float $min, float $max ): ?string {
 			$v = str_replace( ',', '.', trim( sanitize_text_field( wp_unslash( $_POST[ $k ] ?? '' ) ) ) );
 			if ( $v === '' ) return '';
@@ -1275,9 +1274,18 @@ class SP_Cal_Dobok {
 			'taille_pantalon' => mb_substr( sanitize_text_field( wp_unslash( $_POST['taille_pantalon'] ?? '' ) ), 0, 20 ),
 		];
 		if ( in_array( null, $new, true ) || $new['taille_cm'] === '' ) return 'mesures_erreur';
+		return $this->enregistrer_mesures( $el, $new );
+	}
 
+	/**
+	 * Enregistre des mesures déjà contrôlées sur la fiche. Sert aussi aux commandes groupées
+	 * (class-commandes.php, 30/12/2026), qui n'en envoient qu'une partie : taille_cm est obligatoire.
+	 */
+	public function enregistrer_mesures( object $el, array $new ): string {
+		global $wpdb;
 		$changes = [];
 		foreach ( self::MESURES as $k => $lib ) {
+			if ( ! array_key_exists( $k, $new ) ) continue;
 			$old = trim( (string) ( $el->$k ?? '' ) );
 			if ( $old === $new[ $k ] ) continue;
 			if ( $k === 'taille_cm' && self::parse_cm( $old ) !== null && self::parse_cm( $old ) == (float) $new[ $k ] ) continue;

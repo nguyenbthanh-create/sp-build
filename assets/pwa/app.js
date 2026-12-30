@@ -441,18 +441,20 @@ function renderAccueil() {
     document.getElementById('spcal-prochains-cours').innerHTML = html;
 }
 
-/* Santa secret (class-santa.php) : un bouton par Santa en cours, vers la page personnelle. */
+/* Santa secret (class-santa.php) et commandes groupées (class-commandes.php) : un bouton vers chaque page personnelle. */
 function renderSanta() {
     var wrap = document.getElementById('spcal-santa-wrap');
     if (!wrap) return;
     wrap.innerHTML = '';
-    ((gEleve && gEleve.santa) || []).forEach(function(s) {
+    function lien(ico, s) {
         var a = document.createElement('a');
         a.className = 'spcal-fiche-link';
         a.href = s.url;
-        a.innerHTML = '<span class="spcal-fl-ico">🎅</span><span><strong>' + esc(s.titre) + '</strong><small>' + esc(s.texte) + '</small></span><span class="spcal-fl-go">›</span>';
+        a.innerHTML = '<span class="spcal-fl-ico">' + ico + '</span><span><strong>' + esc(s.titre) + '</strong><small>' + esc(s.texte) + '</small></span><span class="spcal-fl-go">›</span>';
         wrap.appendChild(a);
-    });
+    }
+    ((gEleve && gEleve.commandes) || []).forEach(function(s) { lien('🛒', s); });
+    ((gEleve && gEleve.santa) || []).forEach(function(s) { lien('🎅', s); });
 }
 
 /* Révision du QCM Dan (17/11/2026) : réservée aux adhérents Ado / Adulte dont l'adhésion n'est pas

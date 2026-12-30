@@ -337,6 +337,8 @@ trait SpCalPro_Admin_Pwa {
             'fiche_url'  => ( $this->token && ! empty( $el->token ) ) ? $this->token->get_fiche_url( $el->token ) : '',
             // Santa secret en cours : bouton vers la page personnelle (class-santa.php, 02/12/2026).
             'santa'      => SP_Cal_Santa::get_instance()->pour_eleve( intval( $el->id ) ),
+            // Commandes groupées ouvertes (class-commandes.php, 30/12/2026).
+            'commandes'  => SP_Cal_Commandes::get_instance()->pour_eleve( intval( $el->id ) ),
             // Espace famille : membres actifs à la même adresse, pour passer de l'un à l'autre en haut de l'écran.
             'famille'    => array_map( static function( $m ) use ( $el ) {
                 return array(
@@ -781,7 +783,7 @@ window.addEventListener('error', function(e) {
                 <div id="spcal-assiduite-wrap"></div>
                 <!-- Rappel « passage de grade à venir » — renderGradeRappel() -->
                 <div id="spcal-grade-rappel"></div>
-                <!-- Santa secret — renderSanta() (02/12/2026) -->
+                <!-- Santa secret et commandes groupées — renderSanta() (02/12/2026, 30/12/2026) -->
                 <div id="spcal-santa-wrap"></div>
                 <div id="spcal-notif-wrap"></div>
                 <div id="spcal-fiche-wrap"></div>

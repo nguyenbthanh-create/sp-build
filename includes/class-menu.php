@@ -38,6 +38,7 @@ class SP_Cal_Menu {
 			'sp-cal-anniversaires'  => 'Anniversaires',
 			'sp-cal-santa'          => 'Santa secret',
 			'sp-cal-dobok'          => 'Doboks & tenues',
+			'sp-cal-commandes'      => 'Commandes groupées',
 		],
 		'Grades & compétition' => [
 			'sp-cal-passages' => 'Passages de grade',
