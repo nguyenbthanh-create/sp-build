@@ -598,6 +598,7 @@ class SP_Cal_Santa {
 			'ajouter'   => [ 'envoye' ],
 			'renvoyer'  => [ 'envoye' ],
 			'secours'   => [ 'envoye' ],
+			'offrant'   => [ 'envoye' ],
 			'clore'     => [ 'envoye' ],
 			'supprimer' => [ 'ouvert', 'tire', 'envoye', 'clos' ],
 		];
@@ -936,6 +937,18 @@ class SP_Cal_Santa {
 		$this->retour( $s->id, $p->nom . ' offre à ' . ( $parts[ $p->tire_id ]->nom ?? '?' ) . '. Son lien : ' . self::lien( $p ) );
 	}
 
+	/** Accès de secours dans l'autre sens (30/12/2026) : qui devait offrir à cette personne (cadeau non reçu). */
+	private function act_offrant( object $s ): void {
+		if ( ! current_user_can( self::CAP_SECOURS ) ) wp_die( 'Accès refusé.', 403 );
+		$parts = $this->participants( $s->id );
+		$p     = $this->participant_poste( $s, $parts );
+		$noms  = [];
+		foreach ( $parts as $d ) if ( $d->reponse === 'oui' && (int) $d->tire_id === (int) $p->id ) $noms[] = $d->nom;
+		$this->journaliser( $s->id, 'Accès de secours : qui offre à ' . $p->nom . ' consulté' );
+		if ( ! $noms ) $this->retour( $s->id, 'Personne n\'a tiré ' . $p->nom . '.', false );
+		$this->retour( $s->id, 'Le Santa de ' . $p->nom . ' est ' . implode( ', ', $noms ) . '.' );
+	}
+
 	private function act_clore( object $s ): void {
 		$this->clore( $s->id );
 		$this->retour( $s->id, 'Santa terminé : tirages et idées de cadeau effacés.' );
@@ -1232,6 +1245,7 @@ class SP_Cal_Santa {
 			if ( $p->email !== '' ) self::bouton( $s->id, 'renvoyer', 'Renvoyer le lien', 'button button-small', '', $p->id );
 			self::bouton( $s->id, 'desister', 'Désistement', 'button button-small', 'Enregistrer le désistement de ' . $p->nom . ' ? Les personnes concernées seront prévenues.', $p->id );
 			if ( current_user_can( self::CAP_SECOURS ) ) self::bouton( $s->id, 'secours', 'Secours', 'button button-small', 'Afficher qui ' . $p->nom . ' a tiré ? La consultation sera notée dans le journal.', $p->id );
+			if ( current_user_can( self::CAP_SECOURS ) ) self::bouton( $s->id, 'offrant', 'Qui lui offre ?', 'button button-small', 'Afficher qui devait offrir un cadeau à ' . $p->nom . ' ? La consultation sera notée dans le journal.', $p->id );
 			echo '</td></tr>';
 		}
 		echo '</tbody></table><p>';
