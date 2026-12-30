@@ -223,6 +223,31 @@ class SP_Cal_Commandes {
 		return self::VOIR;
 	}
 
+	/**
+	 * Articles rangés par guide des tailles : ceux qui ont la même mesure et le même tableau (ou une
+	 * partie, comme les pitaines classiques qui commencent au XXS) partagent le tableau le plus long.
+	 *
+	 * @return array[] [ [ 'mesure', 'tailles', 'cles' ] ]
+	 */
+	public static function guides( array $articles ): array {
+		$out    = [];
+		$inclus = static function ( array $petit, array $grand ): bool {
+			foreach ( $petit as $t ) if ( ! in_array( $t, $grand, false ) ) return false;
+			return true;
+		};
+		foreach ( $articles as $cle => $a ) {
+			foreach ( $a['mesure'] === '' ? [] : $out as $i => $g ) {
+				if ( $g['mesure'] !== $a['mesure'] ) continue;
+				if ( $inclus( $g['tailles'], $a['tailles'] ) ) $out[ $i ]['tailles'] = $a['tailles'];
+				elseif ( ! $inclus( $a['tailles'], $g['tailles'] ) ) continue;
+				$out[ $i ]['cles'][] = $cle;
+				continue 2;
+			}
+			$out[] = [ 'mesure' => $a['mesure'], 'tailles' => $a['tailles'], 'cles' => [ $cle ] ];
+		}
+		return $out;
+	}
+
 	/** Ce qui est commandé dans des choix : [ cle => [taille, modèle, prix] ]. */
 	public static function commande_de( array $articles, array $choix ): array {
 		$out = [];
@@ -979,7 +1004,7 @@ class SP_Cal_Commandes {
 			$this->habillage( 'Commande groupée', '<p>Ce lien n\'est pas valable. Demandez un nouveau lien au club.</p>' );
 		}
 		if ( ( $_SERVER['REQUEST_METHOD'] ?? '' ) === 'POST' && self::ouverte( $c ) ) $this->traiter( $c, $p );
-		$this->habillage( $c->titre, self::ouverte( $c ) ? $this->formulaire( $c, $p ) : $this->recap( $c, $p ) . '<p>Les réponses sont closes. Une question ? Contactez le club.</p>' );
+		$this->habillage( $c->titre, self::ouverte( $c ) ? $this->formulaire( $c, $p ) : $this->recap( $c, $p ) . '<p>Les réponses sont closes. Une question ? Contactez le club.</p>' . self::volet_catalogue( $c ) );
 	}
 
 	/** Enregistre la réponse, ou réaffiche la page avec les erreurs et ce qui a été saisi. */
@@ -1021,6 +1046,32 @@ class SP_Cal_Commandes {
 		exit;
 	}
 
+	/** Volet « catalogue et guide des tailles » de la page famille : articles de cette commande, à ses prix. */
+	private static function volet_catalogue( object $c ): string {
+		$titres = [ 'pointure' => 'selon la pointure', 'taille' => 'selon la taille du pratiquant (cm)', 'main' => 'selon la longueur de la main (cm)', 'tete' => 'selon le tour de tête (cm)' ];
+		$h = '<details class="cata"><summary>📖 Voir le catalogue et le guide des tailles</summary>';
+		foreach ( self::guides( $c->articles ) as $g ) {
+			$h .= '<section>';
+			foreach ( $g['cles'] as $cle ) {
+				$a    = $c->articles[ $cle ];
+				$refs = array_filter( array_map( static function ( $m ) { return $m[1] !== '' ? $m[0] . ' ' . $m[1] : ''; }, $a['modeles'] ) ) ?: array_filter( [ $a['ref'] ] );
+				$h   .= '<div class="haut"><div class="ph">';
+				foreach ( $a['images'] as $i ) $h .= '<img alt="" loading="lazy" src="' . esc_url( self::image( $i ) ) . '">';
+				$h   .= '</div><div><h3>' . esc_html( $a['titre'] ) . '</h3><b class="prix">' . esc_html( self::euros( (float) $a['prix'] ) ) . '</b>'
+					. ( $refs ? '<small>Réf. ' . esc_html( implode( ', ', $refs ) ) . '</small>' : '' )
+					. ( $a['mention'] !== '' ? '<span class="men' . ( $a['mention'] === self::COMPETITION ? ' obl' : '' ) . '">' . esc_html( $a['mention'] ) . '</span>' : '' )
+					. ( count( $a['tailles'] ) < count( $g['tailles'] ) ? '<small>Tailles : ' . esc_html( implode( ', ', array_column( $a['tailles'], 0 ) ) ) . '</small>' : '' ) . '</div></div>';
+			}
+			$h .= '<p class="guide">Tailles' . ( isset( $titres[ $g['mesure'] ] ) ? ' ' . $titres[ $g['mesure'] ] : '' ) . '</p><ul class="tailles">';
+			foreach ( $g['tailles'] as $t ) {
+				$b  = self::bornes( $t );
+				$h .= '<li><b>' . esc_html( $t[0] ) . '</b>' . ( $b !== '' ? '<span>' . esc_html( $b ) . '</span>' : '' ) . '</li>';
+			}
+			$h .= '</ul></section>';
+		}
+		return $h . '</details>';
+	}
+
 	private function recap( object $c, object $p ): string {
 		if ( ! $p->repondu_le ) return '<p>Aucune réponse n\'a été enregistrée pour ' . esc_html( $p->prenom ) . '.</p>';
 		$h = '<section class="recap"><h2>Commande de ' . esc_html( $p->prenom ) . '</h2>';
@@ -1044,6 +1095,8 @@ class SP_Cal_Commandes {
 		if ( $p->repondu_le && ! $err ) $h .= $this->recap( $c, $p ) . '<h2 class="sep">Modifier ma réponse</h2>';
 		else $h .= '<p>Bonjour ! Cette page concerne <strong>' . $prenom . '</strong>. Répondez avant le <strong>' . esc_html( self::fr( $c->limite ) ) . '</strong>, même si vous n\'avez besoin de rien.</p>';
 		if ( trim( (string) $c->message ) !== '' ) $h .= '<p class="info">' . nl2br( esc_html( $c->message ) ) . '</p>';
+
+		$h .= self::volet_catalogue( $c );
 
 		$val = static function ( string $k, string $defaut ) use ( $post ) { return esc_attr( $post !== null ? ( is_scalar( $post[ $k ] ?? '' ) ? (string) ( $post[ $k ] ?? '' ) : '' ) : $defaut ); };
 		$cm  = self::mesure( $p, 'taille' );
@@ -1126,6 +1179,8 @@ input:not([type=radio]),select{width:100%;min-width:0;font:inherit;font-weight:4
 .recap ul{list-style:none;margin:0;padding:0}.recap li,.tot{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #e5e7eb;margin:0}.recap b{white-space:nowrap}.tot{border:0;font-size:18px}
 .pied{position:sticky;bottom:0;background:#fff;border-radius:14px;padding:12px 16px;box-shadow:0 -2px 12px rgba(0,0,0,.15);display:flex;gap:14px;align-items:center;justify-content:space-between;font-size:13px}.pied b{display:block;font-size:20px;white-space:nowrap}
 button{padding:13px 18px;border:0;border-radius:10px;background:#1d5fa8;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.cata{margin:0 0 14px}.cata>summary{background:#fff;border:2px solid #1d5fa8;color:#1d5fa8;border-radius:10px;padding:12px 14px;font-weight:700;cursor:pointer}.cata[open]>summary{margin-bottom:12px}.cata .haut{margin-bottom:12px}.cata small{display:block;color:#4b5563}
+.guide{margin:0 0 6px;font-weight:600;font-size:14px}.tailles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:4px}.tailles li{text-align:center;border-radius:6px;overflow:hidden;background:#eef2f7;font-size:14px}.tailles b{display:block;background:#1d5fa8;color:#fff;padding:3px}.tailles span{display:block;padding:4px 2px}
 @media(max-width:420px){.ph img{height:66px}.haut{gap:10px}}
 </style></head><body><header><div><small><?php echo esc_html( self::club() ); ?></small><h1><?php echo esc_html( $titre ); ?></h1></div></header><main><?php echo $html; // phpcs:ignore -- échappé à la construction ?></main>
 <script>
